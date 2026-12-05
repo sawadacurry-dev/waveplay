@@ -12,22 +12,32 @@ import {
 import type { PlanId, User } from "@/types/user";
 
 /**
- * MVP用の疑似認証コンテキスト。
+ * ログイン状態を画面に配るコンテキスト。mode で2通りに動く(app/layout.tsx が渡す)。
  *
- * 実際のバックエンドは繋がっていない。ログイン処理はメールアドレスを
- * 受け取ってブラウザのlocalStorageに保存するだけの「見た目だけ」の実装。
+ * - mock:    仮のログイン。メールアドレスをブラウザの localStorage に保存するだけ
+ *            (パスワードは確かめない。AWS なしで画面を作るとき用)
+ * - cognito: Amazon Cognito でログインする。ログイン画面は Cognito のもので、
+ *            ログイン中かどうかはサーバー(/api/auth/me)に聞く。
+ *            本人の証明は JavaScript から読めないクッキーに入っている(lib/auth/session.ts)
  *
- * Phase2で本物の認証(NextAuth.js / Amazon Cognito / Clerk等)に差し替える際は、
- * このファイルの実装だけを差し替えれば、UI側(login/account画面)は
- * ほぼ変更せずに移行できるように設計している。
+ * 契約プラン(planId)はどちらの mode でも、まだ localStorage に置く仮のもの。
+ * 決済(Stripe)を入れるときに、サーバーの DB に移す。
  */
 
+export type AuthMode = "mock" | "cognito";
+
 const STORAGE_KEY = "waveplay:mock-user";
+/** cognito のときの仮の契約プラン。人ごとに分けて覚える */
+const planKey = (userId: string) => `waveplay:plan:${userId}`;
 
 interface AuthContextValue {
+  mode: AuthMode;
   user: User | null;
   isLoading: boolean;
+  /** mock のときだけ使う(メールアドレスで仮ログイン) */
   login: (email: string) => void;
+  /** cognito のとき:Cognito のログイン(または新規登録)画面へ移る */
+  startLogin: (next: string, screen?: "login" | "signup") => void;
   logout: () => void;
   subscribe: (planId: PlanId) => void;
 }
@@ -51,11 +61,55 @@ function isValidUser(value: unknown): value is User {
   );
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+function readPlan(userId: string): PlanId | null {
+  const v = window.localStorage.getItem(planKey(userId));
+  return v === "basic" || v === "premium" ? v : null;
+}
+
+/** サーバーが返したログイン中の人を、画面で使う User の形にする */
+function toUser(session: { userId: string; email: string }): User {
+  const namePart = session.email.split("@")[0] || "ユーザー";
+  return {
+    id: session.userId,
+    name: namePart,
+    email: session.email,
+    avatarInitial: namePart.charAt(0).toUpperCase(),
+    planId: readPlan(session.userId),
+  };
+}
+
+export function AuthProvider({
+  mode,
+  children,
+}: {
+  mode: AuthMode;
+  children: ReactNode;
+}) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    if (mode !== "cognito") return;
+    // ログイン中かどうかはサーバーに聞く(クッキーの中身はブラウザから読めない)
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : { user: null }))
+      .then((data: { user: { userId: string; email: string } | null }) => {
+        if (!cancelled) setUser(data.user ? toUser(data.user) : null);
+      })
+      .catch(() => {
+        if (!cancelled) setUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== "mock") return;
     // SSR時点ではlocalStorageにアクセスできないため、意図的に
     // マウント後のeffectで読み込んでいる(ハイドレーション不一致を防ぐため)。
     try {
@@ -75,7 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [mode]);
 
   const persist = useCallback((next: User | null) => {
     setUser(next);
@@ -102,19 +156,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [persist]
   );
 
-  const logout = useCallback(() => persist(null), [persist]);
+  const startLogin = useCallback(
+    (next: string, screen: "login" | "signup" = "login") => {
+      const q = new URLSearchParams({ next });
+      if (screen === "signup") q.set("screen", "signup");
+      // 画面ではなく、外の Cognito へ移す API なので、ページごと移動する
+      // (router.push だと Cognito へのリダイレクトを辿れない)
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = `/api/auth/login?${q}`;
+    },
+    []
+  );
+
+  const logout = useCallback(() => {
+    if (mode !== "cognito") {
+      persist(null);
+      return;
+    }
+    // ログアウトは POST で送る(app/api/auth/logout/route.ts)。
+    // サーバーがクッキーを消し、Cognito からもログアウトしてトップに戻る。
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = "/api/auth/logout";
+    document.body.appendChild(form);
+    form.submit();
+  }, [mode, persist]);
 
   const subscribe = useCallback(
     (planId: PlanId) => {
       if (!user) return;
-      persist({ ...user, planId });
+      if (mode === "cognito") {
+        window.localStorage.setItem(planKey(user.id), planId);
+        setUser({ ...user, planId });
+      } else {
+        persist({ ...user, planId });
+      }
     },
-    [user, persist]
+    [mode, user, persist]
   );
 
   const value = useMemo(
-    () => ({ user, isLoading, login, logout, subscribe }),
-    [user, isLoading, login, logout, subscribe]
+    () => ({ mode, user, isLoading, login, startLogin, logout, subscribe }),
+    [mode, user, isLoading, login, startLogin, logout, subscribe]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

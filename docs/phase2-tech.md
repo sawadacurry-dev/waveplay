@@ -1,7 +1,9 @@
 # Phase2 に必要な技術の整理
 
 現在モックになっている部分・未実装の部分について、何を導入すれば動くようになるかをまとめる。
-すでに AWS IVS と Vercel を使っているため、選択肢はそれに寄せた構成を第一候補にしている。
+すでに AWS IVS を使っているため、選択肢はそれに寄せた構成を第一候補にしている。
+**2026-12-05 追記**: AWS はビーチショートと同じアカウント・同じやり方(CDK + Amplify Hosting +
+Cognito + DynamoDB)に揃えると決めた。公開先も Vercel ではなく Amplify Hosting。
 
 ## 依存関係(着手順の目安)
 
@@ -24,16 +26,15 @@ IVS録画 ──▶ アーカイブ再生 ┘
 
 ## 1. データ層(最優先)
 
-現状: `lib/api/matches.ts` がモック配列を返す。
+**決定(2026-12-05)**: AWS はビーチショートと同じアカウント・同じやり方に揃えるため、
+DB は **DynamoDB**、AWS に作るものは **CDK**(`infra/`)、公開は **Amplify Hosting** にする。
 
-| 要素 | 選択肢 |
-|---|---|
-| DB | Vercel Postgres(Neon) / Supabase / AWS RDS(PostgreSQL) |
-| ORM | Prisma / Drizzle |
-| API | Next.js Route Handlers または Server Actions(別サーバー不要) |
+現状: `lib/api/store.ts` が `DB_DRIVER`(`mock` / `dynamodb`)で読み先を切り替える。
+表の作成と仮データの投入までの手順は [aws-setup.md](aws-setup.md)。
+画面側(`lib/api/matches.ts` を使う側)は変更していない。
 
-`lib/api/matches.ts` の各関数は戻り値の型を変えずに中身だけ差し替えられる設計にしてあるため、
-UI側の変更は不要。
+まだやっていないこと: Amplify Hosting での公開、大会・選手を独立した行として持つこと、
+試合が増えたときの索引(GSI)。
 
 **リアルタイム性の考慮** — スコアと視聴者数は試合中に変化する。静的な取得だけでは
 古い値が出続ける。
@@ -48,7 +49,14 @@ UI側の変更は不要。
 
 ## 2. 認証
 
-現状: `lib/auth/AuthProvider.tsx` がメールアドレスを localStorage に保存するだけ。
+**決定(2026-12-05)**: **Amazon Cognito**(ビーチショートと同じしくみ。利用者の名簿は別)。
+`AUTH_DRIVER=cognito` で、Cognito のマネージドログイン + PKCE + httpOnly クッキー。
+実装は `lib/auth/session.ts` と `app/api/auth/*`。手順は [aws-setup.md](aws-setup.md)。
+残り: 契約プランをサーバー側(DB)に置くこと、視聴制限のときにサーバーでログインを確かめること。
+
+以下は検討時のメモ。
+
+検討前の状態: `lib/auth/AuthProvider.tsx` がメールアドレスを localStorage に保存するだけ。
 パスワード検証も有効期限もなく、**ブラウザの開発者ツールから自由に書き換えられる**。
 
 | 選択肢 | 特徴 |

@@ -4,6 +4,9 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { BottomTabBar } from "@/components/layout/BottomTabBar";
 
+// ログインのしかた(lib/auth/session.ts)。サーバーの環境変数を、画面側に渡す
+const AUTH_MODE = process.env.AUTH_DRIVER === "cognito" ? "cognito" : "mock";
+
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
@@ -38,7 +41,7 @@ export default function RootLayout({
         こちらも同じ量を足しておかないと、その端末だけ下端が隠れる。
       */}
       <body className="flex min-h-full flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground md:pb-0">
-        <AuthProvider>
+        <AuthProvider mode={AUTH_MODE}>
           {children}
           <BottomTabBar />
         </AuthProvider>

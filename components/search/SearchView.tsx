@@ -4,9 +4,31 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Search as SearchIcon } from "lucide-react";
 import type { Match } from "@/types/match";
-import { searchAll } from "@/lib/api/matches";
 import { ScheduleRow } from "@/components/match/ScheduleRow";
 import { ArchiveCard } from "@/components/archive/ArchiveCard";
+
+/**
+ * サーバーの検索 API(app/api/search/route.ts)を呼ぶ。
+ * 中断されたときは null、失敗したときは空の結果を返す。
+ */
+async function fetchSearchResults(
+  query: string,
+  signal: AbortSignal
+): Promise<Match[] | null> {
+  if (!query.trim()) return [];
+  try {
+    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
+      signal,
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { results: Match[] };
+    return data.results;
+  } catch (e) {
+    if (signal.aborted) return null;
+    console.error("検索に失敗しました", e);
+    return [];
+  }
+}
 
 export function SearchView({ initialQuery }: { initialQuery: string }) {
   const router = useRouter();
@@ -15,10 +37,14 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
+    // 前の検索の返事が後から届いて、新しい結果を上書きしないようにする
+    const controller = new AbortController();
+
     const handle = setTimeout(() => {
       startTransition(async () => {
-        const r = await searchAll(query);
-        setResults(r);
+        const r = await fetchSearchResults(query, controller.signal);
+        // 中断された検索(null)では結果を書き換えない
+        if (r) setResults(r);
       });
       // URLにも反映して共有可能にする
       const params = new URLSearchParams();
@@ -28,7 +54,10 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
       });
     }, 250); // 入力のたびに検索しすぎないようデバウンス
 
-    return () => clearTimeout(handle);
+    return () => {
+      clearTimeout(handle);
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 

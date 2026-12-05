@@ -18,7 +18,7 @@ function safeRedirect(value: string | null): string {
 }
 
 export function LoginForm() {
-  const { login } = useAuth();
+  const { mode, login, startLogin } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTo = safeRedirect(searchParams.get("redirect"));
@@ -40,6 +40,16 @@ export function LoginForm() {
     // Phase2でAPI呼び出しに置き換える。
     login(email);
     router.push(redirectTo);
+  }
+
+  if (mode === "cognito") {
+    return (
+      <CognitoLogin
+        failed={searchParams.get("error") === "1"}
+        onLogin={() => startLogin(redirectTo)}
+        onSignup={() => startLogin(redirectTo, "signup")}
+      />
+    );
   }
 
   return (
@@ -106,6 +116,60 @@ export function LoginForm() {
 
       <p className="mt-4 text-center text-xs text-slate-500">
         ※現在は開発中のデモです。実際のメール認証は行われません。
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Cognito でログインするときの画面。メールアドレスやパスワードはここでは受け取らず、
+ * Cognito のログイン画面(日本語)に任せる。パスワードは WavePlay のサーバーに届かない。
+ */
+function CognitoLogin({
+  failed,
+  onLogin,
+  onSignup,
+}: {
+  failed: boolean;
+  onLogin: () => void;
+  onSignup: () => void;
+}) {
+  return (
+    <div className="w-full max-w-sm">
+      <Link href="/" className="mb-8 flex items-center justify-center gap-2 font-bold text-slate-100">
+        <Waves className="h-6 w-6 text-sky-400" />
+        WAVEPLAY
+      </Link>
+
+      <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-8">
+        <h1 className="mb-1 text-xl font-bold text-slate-100">ログイン</h1>
+        <p className="mb-6 text-sm text-slate-500">
+          アカウントにログインして、ライブ配信を視聴しましょう
+        </p>
+
+        {failed && (
+          <p role="alert" className="mb-4 text-xs text-red-400">
+            ログインできませんでした。時間をおいて、もう一度お試しください。
+          </p>
+        )}
+
+        <div className="space-y-3">
+          <Button type="button" onClick={onLogin} className="w-full justify-center">
+            ログイン
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onSignup}
+            className="w-full justify-center"
+          >
+            新規登録
+          </Button>
+        </div>
+      </div>
+
+      <p className="mt-4 text-center text-xs text-slate-500">
+        ログイン画面は Amazon Cognito のページに移ります。
       </p>
     </div>
   );

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 import Link from "next/link";
 
 export function AccountView() {
-  const { user, isLoading, logout } = useAuth();
+  const { mode, user, isLoading, logout } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -88,7 +88,8 @@ export function AccountView() {
       <button
         onClick={() => {
           logout();
-          router.push("/");
+          // cognito のときは logout() がサーバー経由でトップへ移すので、ここでは何もしない
+          if (mode !== "cognito") router.push("/");
         }}
         className="flex items-center gap-2 text-sm text-slate-500 transition hover:text-red-400"
       >

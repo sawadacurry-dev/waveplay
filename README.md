@@ -51,9 +51,9 @@ cp .env.example .env.local
 | `/schedule` | スケジュール一覧(スポーツ種目タブで絞り込み) | モック |
 | `/archive` | アーカイブ一覧 | モック |
 | `/archive/[videoId]` | アーカイブ詳細(**再生は未実装**、プレースホルダー表示) | モック |
-| `/search` | 大会名・選手名・会場名の横断検索(デバウンス250ms、URLに`?q=`反映) | モック配列の部分一致 |
-| `/login` | ログインフォーム | 疑似認証 |
-| `/account` | アカウント情報・契約プラン表示 | 疑似認証 |
+| `/search` | 大会名・選手名・会場名の横断検索(デバウンス250ms、URLに`?q=`反映) | `/api/search` 経由で部分一致 |
+| `/login` | ログイン(Cognito の画面へ移る) | `AUTH_DRIVER` で仮ログイン / Cognito |
+| `/account` | アカウント情報・契約プラン表示 | 同上(契約プランはまだ仮) |
 | `/pricing` | 料金プラン(ベーシック ¥980 / プレミアム ¥1,980) | 静的 |
 | `/checkout` | 決済確認画面 | **決済は発生しない**(800msのダミー処理) |
 | `/tournaments` | 大会一覧(スポーツ種目タブで絞り込み、カードから検索経由で試合一覧へ) | モック |
@@ -67,11 +67,14 @@ cp .env.example .env.local
 
 いずれも「差し替え時にUI側を変更せずに済む」形に切り出してあります。
 
-- **データ取得** — `lib/api/matches.ts`。関数のシグネチャ(戻り値の型)を変えずに、
-  中身だけ `fetch()` 呼び出しに置き換えれば実API化できる。
-- **認証** — `lib/auth/AuthProvider.tsx`。メールアドレスを受け取って localStorage に
-  保存するだけで、パスワード検証も有効期限もない。NextAuth.js / Amazon Cognito /
-  Clerk 等に置き換える際は、このファイルの実装だけを差し替える。
+- **データ取得** — `lib/api/matches.ts`(サーバー専用)。読み先は `lib/api/store.ts` の
+  `DB_DRIVER` で切り替わる。既定の `mock` は `lib/api/mock-data.ts` の仮データ、
+  `dynamodb` は AWS DynamoDB を読む(手順は **[docs/aws-setup.md](docs/aws-setup.md)**)。
+  ブラウザ側からは Route Handler(`/api/search`)を経由する。
+- **認証** — `AUTH_DRIVER` で切り替える。既定の `mock` はメールアドレスを localStorage に
+  保存するだけの仮ログイン。`cognito` は Amazon Cognito のログイン画面を使い、本人の証明は
+  httpOnly クッキーに入れる(`lib/auth/session.ts`、`app/api/auth/*`)。画面は
+  `lib/auth/AuthProvider.tsx` の `useAuth()` だけを使う。**契約プランはまだ localStorage の仮のもの。**
 - **決済** — `components/pricing/CheckoutView.tsx`。`setTimeout` でプラン契約状態を
   書き換えるのみ。本番はStripe Checkout Sessionへのリダイレクト方式を想定
   (カード番号の入力欄を自前で持たず、PCI DSS対応範囲を最小化する)。
@@ -123,8 +126,10 @@ components/
   tournament/   TournamentCard, TournamentList
 lib/
   ivs/          IVS Player SDK初期化ヘルパー
-  api/          データ取得(現在はモック、将来API化)
-  auth/         疑似認証コンテキスト(AuthProvider)
+  api/          データ取得(仮データ / DynamoDB を DB_DRIVER で切り替え)
+infra/          AWS に作るものの設計図(CDK。DynamoDB の表など)
+scripts/        seed-db.mts(仮データを DynamoDB に入れる)ほか
+  auth/         AuthProvider(画面用)・session.ts(Cognito。サーバー専用)
   utils.ts      cn()等の共通関数
 hooks/
   useIVSPlayer.ts  プレイヤーの状態管理フック
@@ -162,6 +167,11 @@ constants/      スポーツ種目のラベル・カラー定義
 
 フォントは英数字用に Inter、日本語用に Noto Sans JP を `next/font/google` で
 最適化配信。スポーツ種目ごとのバッジ色は `constants/sports.ts` に集約。
+
+## 公開
+
+ビーチショートと同じく AWS Amplify Hosting で公開する(`amplify.yml`)。
+手順は [docs/aws-setup.md](docs/aws-setup.md) の手順8。
 
 ## 開発時の確認コマンド
 

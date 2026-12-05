@@ -1,0 +1,126 @@
+// AWS に作るものの設計図。
+//
+//   DynamoDB(試合データ)
+//   Cognito(ログイン。ビーチショートとは別の利用者の名簿)
+//   IAM ロール(Amplify で動く Web サーバーが DynamoDB を読む許可)
+//
+// 費用が膨らまないための設定には「💰」を付けてある。
+// 予算アラートは、同じアカウントのビーチショートのもの(アカウント全体の金額を見る)で兼ねる。
+
+import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
+import * as cognito from "aws-cdk-lib/aws-cognito";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as iam from "aws-cdk-lib/aws-iam";
+import type { Construct } from "constructs";
+
+export class WavePlayStack extends Stack {
+  constructor(scope: Construct, id: string, props?: StackProps) {
+    super(scope, id, props);
+
+    // ---- 設定(cdk.json の context、または `-c 名前=値` で変えられる) ----
+    /** このサイトのアドレス(カンマ区切り)。ログインのあとに戻ってきてよい場所として登録する */
+    const webOrigins = String(this.node.tryGetContext("webOrigins") ?? "http://localhost:3000")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    // ---- DynamoDB:試合データ(lib/api/store.ts が読む) ----
+    // 1行 = 試合1件。collection が "schedule"(今日の試合)か "archive"(アーカイブ)かで一覧を分ける
+    const matches = new dynamodb.TableV2(this, "Matches", {
+      partitionKey: { name: "id", type: dynamodb.AttributeType.STRING },
+      // 💰 使った分だけ払う(アクセスが少ないうちはほぼ無料)
+      billing: dynamodb.Billing.onDemand(),
+      // 間違って stack を消しても、データは消えないようにする
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // ---- Cognito:ログイン ----
+    // メールアドレスとパスワードで登録・ログインする。画面は Cognito が用意する「マネージドログイン」(日本語)。
+    // 💰 Essentials プランは月1万人まで無料
+    const userPool = new cognito.UserPool(this, "Users", {
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true }, // 登録時にメールに届く確認コードで本人確認する
+      standardAttributes: { email: { required: true, mutable: true } },
+      passwordPolicy: {
+        minLength: 8,
+        requireLowercase: true,
+        requireDigits: true,
+        requireUppercase: false,
+        requireSymbols: false,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      // 間違って stack を消しても、登録した人の情報は消えないようにする
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // ログイン画面のアドレス(https://<prefix>.auth.ap-northeast-1.amazoncognito.com)。
+    // prefix は世界で1つだけの名前にする必要があるので、アカウント番号を付ける
+    const authDomainPrefix =
+      (this.node.tryGetContext("authDomainPrefix") as string | undefined) ??
+      `waveplay-${this.account}`;
+    const domain = userPool.addDomain("LoginDomain", {
+      cognitoDomain: { domainPrefix: authDomainPrefix },
+      managedLoginVersion: cognito.ManagedLoginVersion.NEWER_MANAGED_LOGIN,
+    });
+
+    // Web アプリ(Next.js のサーバー)用の入口。秘密の値(クライアントシークレット)は使わず、PKCE で守る
+    const appClient = userPool.addClient("WebClient", {
+      generateSecret: false,
+      preventUserExistenceErrors: true,
+      // パスワードをそのまま送る方式は使わない。SRP(パスワードを送らずに確かめる方式)と、
+      // ログインし続けるための取り直し(REFRESH_TOKEN)だけを許可する
+      authFlows: { userSrp: true },
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
+        // ログインのあとに戻ってくる場所・ログアウトのあとに戻る場所
+        callbackUrls: webOrigins.map((o) => `${o}/api/auth/callback`),
+        logoutUrls: webOrigins.map((o) => `${o}/`),
+      },
+      idTokenValidity: Duration.hours(1),
+      accessTokenValidity: Duration.hours(1),
+      refreshTokenValidity: Duration.days(30), // 30日間はログインしたままにできる
+    });
+
+    // マネージドログインの見た目(Cognito の標準のデザインを使う)
+    new cognito.CfnManagedLoginBranding(this, "LoginBranding", {
+      userPoolId: userPool.userPoolId,
+      clientId: appClient.userPoolClientId,
+      useCognitoProvidedValues: true,
+    });
+
+    // ---- IAM ロール:Web サーバー用 ----
+    // Amplify の「コンピューティングロール」にこのロールを設定すると、
+    // アクセスキーなしで DynamoDB を読める。
+    const webRole = new iam.Role(this, "WebServerRole", {
+      assumedBy: new iam.ServicePrincipal("amplify.amazonaws.com"),
+      description: "WavePlay web server: read matches from DynamoDB",
+    });
+    // 画面は読むだけ。書き込み(npm run db:seed)は PC からログインして行う
+    matches.grantReadData(webRole);
+
+    // ---- deploy のあとに表示する値(Web サーバーの環境変数に設定する) ----
+    new CfnOutput(this, "MatchesTable", {
+      value: matches.tableName,
+      description: "MATCHES_TABLE",
+    });
+    new CfnOutput(this, "CognitoUserPoolId", {
+      value: userPool.userPoolId,
+      description: "COGNITO_USER_POOL_ID",
+    });
+    new CfnOutput(this, "CognitoClientId", {
+      value: appClient.userPoolClientId,
+      description: "COGNITO_CLIENT_ID",
+    });
+    new CfnOutput(this, "CognitoDomain", {
+      value: domain.baseUrl(),
+      description: "COGNITO_DOMAIN",
+    });
+    new CfnOutput(this, "WebServerRoleArn", {
+      value: webRole.roleArn,
+      description: "Amplify のコンピューティングロールに設定する",
+    });
+  }
+}

@@ -1,0 +1,24 @@
+# AWS Amplify Hosting でサイトを組み立てる手順(GitHub に送るたびに自動で実行される)。
+# ビーチショートと同じ形。設定の値は Amplify の「環境変数」に入れる(docs/aws-setup.md の手順8)。
+
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm install 22 && nvm use 22
+        - node --version
+        - npm ci
+    build:
+      commands:
+        # Amplify の環境変数は組み立てのときにしか見えないので、サーバーが動くときにも読めるよう
+        # .env.production に書き出す(このアプリが使う名前だけ。秘密の値は入れない決まり)
+        - env | grep -E '^(DB_DRIVER|MATCHES_TABLE|AUTH_DRIVER|COGNITO_USER_POOL_ID|COGNITO_CLIENT_ID|COGNITO_DOMAIN|APP_URL|NEXT_PUBLIC_IVS_PLAYBACK_URL)=' >> .env.production || true
+        - npm run build
+  artifacts:
+    baseDirectory: .next
+    files:
+      - "**/*"
+  cache:
+    paths:
+      - .next/cache/**/*

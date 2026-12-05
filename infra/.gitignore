@@ -1,0 +1,4 @@
+node_modules/
+cdk.out/
+# cdk deploy の結果(AWS に作ったものの名前)
+cdk-outputs.json
