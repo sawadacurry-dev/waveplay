@@ -20,7 +20,9 @@ AWS は**ビーチショートと同じアカウント・同じやり方**を使
   - Cognito を作り、ログイン画面・新規登録画面(日本語)が開くことを確認した。
     **実際の登録とログインはまだ試していない**(手順7)
   - 作ったものの名前は `infra/cdk-outputs.json` にある
-- **手順8(Amplify で公開)はまだ。** GitHub との接続は AWS コンソールで本人が行う必要があるため。
+- **手順8(Amplify で公開)は 2026-12-07 に実施。**
+  - 公開アドレス:https://main.d3gz02ajjufvic.amplifyapp.com(アプリ ID `d3gz02ajjufvic`)
+  - 環境変数・コンピューティングロールを入れ、公開アドレスを `webOrigins` に足して `cdk deploy` 済み
 
 ## 全体の形
 
@@ -95,7 +97,7 @@ npx cdk deploy --profile beach-shorts --outputs-file cdk-outputs.json
 (git には入りません。どれも秘密の値ではありません)。
 
 ログインのあとに戻ってきてよいアドレスは、`infra/cdk.json` の `webOrigins` に書いてあります
-(いまは `http://localhost:3000` と `http://localhost:3001`)。
+(いまは `http://localhost:3000`・`http://localhost:3001`・`https://main.d3gz02ajjufvic.amplifyapp.com`)。
 
 ## 3. .env.local に書く
 
