@@ -11,9 +11,14 @@ AWS は**ビーチショートと同じアカウント・同じやり方**を使
 - AWS のアカウントは、ビーチショートと同じ **Innovation Sandbox**(東京リージョン)。
   - ⚠️ **2027年3月1日ごろに期限が来て、中身がすべて消えます。**
     `infra` の設計図があるので、次のアカウントでも同じものをすぐ作り直せます。
-- ⚠️ **この Sandbox では Amazon IVS(配信)・IVS Chat(コメント)が使えません。**
-  組織の決まり(SCP)で禁止されています(2026-12-05 に確認)。PM に相談中。
-  それまでは、プレイヤーは AWS の見本映像を再生します。
+- **Amazon IVS(配信)・IVS Chat(コメント)・IVS Real-Time は、2026-12-07 から使えるようになりました。**
+  はじめは組織の決まり(SCP)で禁止されていましたが、事務局が直してくれました(東京で一覧の取得を確認)。
+  - ⚠️ 使える地域は **東京(ap-northeast-1)と us-east-1 だけ**。IVS は東京に作ります。
+  - ⚠️ Sandbox の最後の片付け(aws-nuke)は IVS・IVS Chat を**消してくれません**。
+    使い終わったら、チャンネル・チャットルーム・ステージを**自分で削除**します。
+  - 2026-12-07 に IVS チャンネル `waveplay-live`(BASIC)とチャットルームを作った。
+    注目試合(match-001)のプレイヤーは自分のチャンネルを、ほかの試合は AWS の見本映像を再生する。
+    ライブコメントは IVS Chat でほかの視聴者と共有される(手順9)
 - **手順1〜7は 2026-12-05 に実施済み。**
   - `WavePlay` スタックを作り、仮データ13件を入れた。画面が DynamoDB から読んでいることを確認した
     (表の値を変えると画面の数字も変わった)
@@ -53,6 +58,10 @@ Cognito(WavePlay の利用者の名簿。ビーチショートとは別)
   読み方を変えます(索引を足す)。
 - Cognito は Essentials プランで、月1万人まで無料。
 - Amplify Hosting は、アクセスが少ないうちは無料枠の範囲か、月に数百円程度の見込み。
+- IVS は**置いておくだけなら0円**。配信している時間(1時間 約0.20ドル)と、見られた時間
+  (視聴者1人1時間で数円)だけかかる。IVS Chat は送られたコメント1,000件で約0.56ドル。
+  1時間の試し配信を3人で見てコメント100件なら、合計で50円くらい。
+  **配信が終わったら、配信ソフトの「配信終了」を必ず押す**(押し忘れると配信の料金がかかり続ける)。
 - 予算アラートは、同じアカウントのビーチショートのもの(アカウント全体の金額を見る)で兼ねます。
 - WavePlay で作ったものには `project=waveplay` の札が付くので、請求画面で分けて見られます。
 
@@ -85,7 +94,9 @@ npx cdk diff --profile beach-shorts
 |---|---|
 | DynamoDB の表(Matches) | 試合データ |
 | Cognito(Users・LoginDomain・WebClient・LoginBranding) | ログイン・新規登録の画面と、利用者の名簿 |
-| IAM ロール(WebServerRole) | Amplify に載せたとき、サーバーが表を**読む**ための許可 |
+| IVS チャンネル・ストリームキー(LiveChannel・LiveStreamKey) | ライブ配信(手順9) |
+| IVS Chat のルーム(LiveChatRoom) | ライブコメント。1回200文字まで・ルーム全体で1秒に5件まで |
+| IAM ロール(WebServerRole) | Amplify に載せたとき、サーバーが表を**読む**ための許可と、コメント用の通行証を出す許可 |
 
 問題なければ作ります。
 
@@ -190,6 +201,56 @@ aws amplify start-job --app-id <アプリID> --branch-name main --job-type RELEA
 
 5. スマホで、トップ → 検索 → ライブ視聴 → 新規登録 → ログイン → ログアウトまで通す
 
+## 9. ライブ配信をする(IVS)
+
+`cdk deploy` の最後に出る値(`infra/cdk-outputs.json` にもある)を使います。
+
+1. `.env.local` と Amplify の環境変数に、次の2つを入れる(Amplify は手順8-2の命令の最後に足す)
+
+```
+NEXT_PUBLIC_IVS_PLAYBACK_URL=IvsPlaybackUrl の値
+IVS_CHAT_ROOM_ARN=IvsChatRoomArn の値
+```
+
+2. 仮データを入れ直す(`npm run db:seed`)。注目試合(match-001)の再生先が、自分のチャンネルになる
+
+3. **ストリームキー(配信用の合言葉)を自分で見る**。秘密の値なので、コードや README には書かず、
+   人にも見せない(知られると、だれでもこのチャンネルで配信できてしまう)
+
+```powershell
+aws ivs list-stream-keys --channel-arn <IvsChannelArn> --region ap-northeast-1 --profile beach-shorts
+aws ivs get-stream-key --arn <上で出た arn> --region ap-northeast-1 --profile beach-shorts
+```
+
+   `value` の `sk_ap-northeast-1_…` がストリームキー
+
+4. **OBS(配信ソフト)に入れる**:設定 → 配信
+   - サービス:カスタム
+   - サーバー:`IvsIngestServer` の値(`rtmps://…:443/app/`)
+   - ストリームキー:3 の値
+   - 出力の設定は、BASIC チャンネルに合わせて **解像度 852×480 以下・映像ビットレート 1,500 kbps 以下・キーフレーム間隔 2秒**
+
+5. 「配信開始」を押し、WavePlay の注目試合を開く。数秒〜10秒ほどで映像が出る
+   (それまでは「まだ配信が始まっていません」)
+
+6. 終わったら OBS の「**配信終了**」を押す
+
+ストリームキーが漏れたかもしれないときは、作り直します(古いキーは使えなくなる)。
+
+```powershell
+aws ivs delete-stream-key --arn <ストリームキーの arn> --region ap-northeast-1 --profile beach-shorts
+```
+
+そのあと `npx cdk deploy --profile beach-shorts` をもう一度実行すると、新しいキーができます。
+
+### ライブコメント
+
+- ログインしている人は書ける。ログインしていない人は読むだけ
+- 名前は、メールアドレスの頭3文字 + `***` で出る(メールアドレスをほかの人に見せないため)。
+  ニックネームを登録できるようにしたら、そちらに切り替える
+- いまはルームが1つだけなので、どの試合の画面のコメントも同じ場所に流れる
+- ページを開いたあとに流れたコメントだけが出る(過去のコメントは残らない)
+
 ## うまくいかないとき
 
 | 出てくる文字・様子 | 原因と直し方 |
@@ -215,9 +276,20 @@ npx cdk destroy --profile beach-shorts
 
 DynamoDB の表と Cognito の利用者の名簿は、間違って消さないよう残る設定にしてあります。
 本当に消すときは、AWS コンソールから手で削除します。
+
+⚠️ **IVS のチャンネル・ストリームキー・チャットルームは、`cdk destroy` で一緒に消えます。**
+Sandbox の片付け(aws-nuke)では IVS が消えないので、**Sandbox の期限(2027年3月1日ごろ)の前に、
+必ず `cdk destroy` を実行します**(事務局からの依頼)。消えたかどうかは次で確かめます(どちらも空なら OK)。
+
+```powershell
+aws ivs list-channels --region ap-northeast-1 --profile beach-shorts
+aws ivschat list-rooms --region ap-northeast-1 --profile beach-shorts
+```
+
 Amplify のアプリは CDK の外で作るので、AWS コンソールの Amplify から削除します。
 
 ## これから(まだやっていない)
 
 - 契約プランをサーバーの DB に置く(いまはブラウザの localStorage。決済(Stripe)と一緒に)
-- IVS が使えるようになったら:自分のチャンネル、IVS Chat、録画、視聴制限
+- IVS の続き:試合ごとのチャンネルとチャットルーム、録画(アーカイブ)、有料会員だけが見られる設定、
+  コメントのニックネーム

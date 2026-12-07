@@ -9,9 +9,12 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchWriteCommand, DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { Match } from "../types/match";
-import { MOCK_ARCHIVES, MOCK_MATCHES } from "../lib/api/mock-data";
 
 process.loadEnvFile?.(".env.local");
+
+// 仮データは .env.local を読んだあとに読み込む(自分のチャンネルの再生 URL
+// NEXT_PUBLIC_IVS_PLAYBACK_URL を、読み込んだときに埋め込むため)
+const { MOCK_ARCHIVES, MOCK_MATCHES } = await import("../lib/api/mock-data");
 
 const table = process.env.MATCHES_TABLE;
 if (!table) {

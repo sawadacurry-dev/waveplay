@@ -2,7 +2,12 @@
 //
 //   DynamoDB(試合データ)
 //   Cognito(ログイン。ビーチショートとは別の利用者の名簿)
-//   IAM ロール(Amplify で動く Web サーバーが DynamoDB を読む許可)
+//   IVS チャンネル(ライブ配信)・IVS Chat のルーム(ライブコメント)
+//   IAM ロール(Amplify で動く Web サーバーが DynamoDB を読む・コメント用の通行証を出す許可)
+//
+// ⚠️ IVS・IVS Chat は Sandbox の片付け(aws-nuke)で消えないので、使い終わったら
+//    `npx cdk destroy` で消す(この2つは stack と一緒に消える設定。DynamoDB・Cognito は残る)。
+//    使える地域は東京(ap-northeast-1)と us-east-1 だけ(Sandbox の決まり)。
 //
 // 費用が膨らまないための設定には「💰」を付けてある。
 // 予算アラートは、同じアカウントのビーチショートのもの(アカウント全体の金額を見る)で兼ねる。
@@ -11,6 +16,8 @@ import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as ivs from "aws-cdk-lib/aws-ivs";
+import * as ivschat from "aws-cdk-lib/aws-ivschat";
 import type { Construct } from "constructs";
 
 export class WavePlayStack extends Stack {
@@ -91,6 +98,32 @@ export class WavePlayStack extends Stack {
       useCognitoProvidedValues: true,
     });
 
+    // ---- IVS:ライブ配信のチャンネル ----
+    // 配信ソフト(OBS など)から映像を送り、視聴者は playbackUrl で見る。
+    // 💰 BASIC(最大 480p)。料金は配信している時間と、見られた時間だけかかる。置いておくだけなら無料
+    const channel = new ivs.CfnChannel(this, "LiveChannel", {
+      name: "waveplay-live",
+      type: "BASIC",
+      latencyMode: "LOW",
+      authorized: false, // いまは誰でも見られる(有料会員だけに見せるのは後で)
+    });
+    channel.applyRemovalPolicy(RemovalPolicy.DESTROY);
+    // 配信ソフトに入れる「ストリームキー」(配信用の合言葉)。CloudFormation では自動でできないので作る。
+    // 秘密の値なので Outputs には出さない(見かたは docs/aws-setup.md)
+    const streamKey = new ivs.CfnStreamKey(this, "LiveStreamKey", {
+      channelArn: channel.attrArn,
+    });
+    streamKey.applyRemovalPolicy(RemovalPolicy.DESTROY);
+
+    // ---- IVS Chat:ライブコメントのルーム ----
+    // 💰 送られたメッセージの数で料金がかかる。荒らし対策も兼ねて、速さと長さに上限を付ける
+    const chatRoom = new ivschat.CfnRoom(this, "LiveChatRoom", {
+      name: "waveplay-live",
+      maximumMessageLength: 200, // 1回のコメントは200文字まで
+      maximumMessageRatePerSecond: 5, // ルーム全体で1秒に5件まで
+    });
+    chatRoom.applyRemovalPolicy(RemovalPolicy.DESTROY);
+
     // ---- IAM ロール:Web サーバー用 ----
     // Amplify の「コンピューティングロール」にこのロールを設定すると、
     // アクセスキーなしで DynamoDB を読める。
@@ -100,6 +133,13 @@ export class WavePlayStack extends Stack {
     });
     // 画面は読むだけ。書き込み(npm run db:seed)は PC からログインして行う
     matches.grantReadData(webRole);
+    // ログインした人に、コメント用の通行証(チャットトークン)を出す。このルームだけ
+    webRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["ivschat:CreateChatToken"],
+        resources: [chatRoom.attrArn],
+      }),
+    );
 
     // ---- deploy のあとに表示する値(Web サーバーの環境変数に設定する) ----
     new CfnOutput(this, "MatchesTable", {
@@ -117,6 +157,22 @@ export class WavePlayStack extends Stack {
     new CfnOutput(this, "CognitoDomain", {
       value: domain.baseUrl(),
       description: "COGNITO_DOMAIN",
+    });
+    new CfnOutput(this, "IvsPlaybackUrl", {
+      value: channel.attrPlaybackUrl,
+      description: "NEXT_PUBLIC_IVS_PLAYBACK_URL(視聴用。公開してよい値)",
+    });
+    new CfnOutput(this, "IvsIngestServer", {
+      value: `rtmps://${channel.attrIngestEndpoint}:443/app/`,
+      description: "配信ソフト(OBS)の「サーバー」に入れる",
+    });
+    new CfnOutput(this, "IvsChannelArn", {
+      value: channel.attrArn,
+      description: "ストリームキーを見るときに使う(aws ivs list-stream-keys)",
+    });
+    new CfnOutput(this, "IvsChatRoomArn", {
+      value: chatRoom.attrArn,
+      description: "IVS_CHAT_ROOM_ARN",
     });
     new CfnOutput(this, "WebServerRoleArn", {
       value: webRole.roleArn,

@@ -13,7 +13,7 @@ frontend:
       commands:
         # Amplify の環境変数は組み立てのときにしか見えないので、サーバーが動くときにも読めるよう
         # .env.production に書き出す(このアプリが使う名前だけ。秘密の値は入れない決まり)
-        - env | grep -E '^(DB_DRIVER|MATCHES_TABLE|AUTH_DRIVER|COGNITO_USER_POOL_ID|COGNITO_CLIENT_ID|COGNITO_DOMAIN|APP_URL|NEXT_PUBLIC_IVS_PLAYBACK_URL)=' >> .env.production || true
+        - env | grep -E '^(DB_DRIVER|MATCHES_TABLE|AUTH_DRIVER|COGNITO_USER_POOL_ID|COGNITO_CLIENT_ID|COGNITO_DOMAIN|APP_URL|NEXT_PUBLIC_IVS_PLAYBACK_URL|IVS_CHAT_ROOM_ARN)=' >> .env.production || true
         - npm run build
   artifacts:
     baseDirectory: .next
