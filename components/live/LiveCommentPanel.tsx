@@ -39,20 +39,24 @@ interface TokenResponse {
   canSend: boolean;
 }
 
-/** サーバー(app/api/chat/token)から通行証をもらう。設定がなければ null */
-async function fetchChatToken(): Promise<TokenResponse | null> {
-  const res = await fetch("/api/chat/token", { method: "POST" });
+/** サーバー(app/api/chat/token)から、その試合のコメントの通行証をもらう。ルームがなければ null */
+async function fetchChatToken(matchId: string): Promise<TokenResponse | null> {
+  const res = await fetch("/api/chat/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ matchId }),
+  });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`chat token: ${res.status}`);
   return (await res.json()) as TokenResponse;
 }
 
 /**
- * ライブコメント。IVS Chat のルームにつないで、ほかの視聴者とリアルタイムにやり取りする。
- * ログインしていない人は読むだけ。IVS Chat の設定がないときは、これまでどおり
+ * ライブコメント。その試合(のコート)の IVS Chat のルームにつないで、ほかの視聴者とリアルタイムにやり取りする。
+ * ログインしていない人は読むだけ。その試合にルームがないときは、これまでどおり
  * このブラウザタブの中だけで動く(見た目は同じ)。
  */
-export function LiveCommentPanel() {
+export function LiveCommentPanel({ matchId }: { matchId: string }) {
   const { user, isLoading } = useAuth();
   const [mode, setMode] = useState<ChatMode>({ kind: "connecting" });
   const [comments, setComments] = useState<Comment[]>([]);
@@ -61,7 +65,8 @@ export function LiveCommentPanel() {
   const roomRef = useRef<ChatRoom | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // ログイン状態がわかってからつなぐ(ログインしているかで、もらえる通行証が変わるため)
+  // ログイン状態がわかってからつなぐ(ログインしているかで、もらえる通行証が変わるため)。
+  // 試合が変わったら(別の試合のページに移ったら)、そのルームにつなぎ直す
   useEffect(() => {
     if (isLoading) return;
     let cancelled = false;
@@ -69,7 +74,7 @@ export function LiveCommentPanel() {
 
     (async () => {
       try {
-        const first = await fetchChatToken();
+        const first = await fetchChatToken(matchId);
         if (cancelled) return;
         if (!first) {
           setComments(SEED_COMMENTS);
@@ -86,7 +91,7 @@ export function LiveCommentPanel() {
         room = new ChatRoom({
           regionOrUrl: first.region,
           tokenProvider: async () => {
-            const t = pending ?? (await fetchChatToken());
+            const t = pending ?? (await fetchChatToken(matchId));
             pending = null;
             if (!t) throw new Error("chat disabled");
             return {
@@ -132,7 +137,7 @@ export function LiveCommentPanel() {
       setComments([]);
       setMode({ kind: "connecting" });
     };
-  }, [isLoading, user?.id]);
+  }, [isLoading, user?.id, matchId]);
 
   // 新しいコメントは末尾に追加されるため、追加のたびに最下部へ送る。
   // これが無いと自分の投稿がスクロール外に隠れて見えない。

@@ -13,20 +13,9 @@ import type { Match } from "@/types/match";
 const IVS_DEMO_PLAYBACK_URL =
   "https://fcc3ddae59ed.us-west-2.playback.live-video.net/api/video/v1/us-west-2.893648527354.channel.DmumNckWFTqz.m3u8";
 
-/**
- * 自分で作成したIVSチャンネルの再生URL。
- * `.env.local` に NEXT_PUBLIC_IVS_PLAYBACK_URL を設定すると、注目試合が
- * そのチャンネルの配信を再生する。未設定ならAWSのデモURLにフォールバックする。
- *
- * IVSの再生URLはプレイヤーに埋め込んで配布する前提の公開情報なので、
- * NEXT_PUBLIC_ でブラウザに見えても問題ない(ただしAWSアカウントIDを含むため、
- * ソースに直接書かず環境変数に逃がしている)。
- *
- * DB_DRIVER=dynamodb のときは、seed した時点のこの値が DynamoDB に保存される。
- * あとで再生URLを変えたら、もう一度 `npm run db:seed` するか、DB の値を直す。
- */
-const MY_CHANNEL_PLAYBACK_URL =
-  process.env.NEXT_PUBLIC_IVS_PLAYBACK_URL || IVS_DEMO_PLAYBACK_URL;
+// 自分の IVS チャンネル(コートごと)の再生URLとコメントのルームは、ここには書かない。
+// `npm run db:seed` が infra/cdk-outputs.json から読んで、DynamoDB の試合に入れる
+// (scripts/seed-db.mts の COURT_ASSIGNMENTS)。仮データのまま動かすときは、AWS の見本映像を再生する。
 
 export const MOCK_MATCHES: Match[] = [
   {
@@ -40,7 +29,7 @@ export const MOCK_MATCHES: Match[] = [
     score: { home: 21, away: 18, periodLabel: "第2セット" },
     venue: { prefecture: "神奈川", name: "湘南海岸" },
     viewerCount: 4821,
-    playbackUrl: MY_CHANNEL_PLAYBACK_URL,
+    playbackUrl: IVS_DEMO_PLAYBACK_URL,
   },
   {
     id: "match-002",

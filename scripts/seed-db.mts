@@ -8,13 +8,46 @@
 
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchWriteCommand, DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { readFileSync } from "node:fs";
 import type { Match } from "../types/match";
+import { MOCK_ARCHIVES, MOCK_MATCHES } from "../lib/api/mock-data";
 
 process.loadEnvFile?.(".env.local");
 
-// 仮データは .env.local を読んだあとに読み込む(自分のチャンネルの再生 URL
-// NEXT_PUBLIC_IVS_PLAYBACK_URL を、読み込んだときに埋め込むため)
-const { MOCK_ARCHIVES, MOCK_MATCHES } = await import("../lib/api/mock-data");
+/**
+ * どの試合を、どのコートの配信(IVS のチャンネルとコメントのルーム)にするか。
+ * コートは infra で作ったもの(infra/cdk.json の courtCount)。ここにない試合は AWS の見本映像になる。
+ */
+const COURT_ASSIGNMENTS: Record<string, number> = {
+  "match-001": 1,
+  "match-002": 2,
+  "match-003": 3,
+};
+
+type CourtOutput = { court: number; playbackUrl: string; chatRoomArn: string };
+
+/** `cdk deploy --outputs-file cdk-outputs.json` が書いたコートごとの値を読む。なければ空 */
+function readCourts(): Map<number, CourtOutput> {
+  try {
+    const outputs = JSON.parse(readFileSync("infra/cdk-outputs.json", "utf8"));
+    const courts = JSON.parse(outputs.WavePlay.IvsCourts) as CourtOutput[];
+    return new Map(courts.map((c) => [c.court, c]));
+  } catch {
+    console.warn(
+      "infra/cdk-outputs.json にコートの値がないので、すべて見本映像のまま入れます(docs/aws-setup.md の手順2)。",
+    );
+    return new Map();
+  }
+}
+const courts = readCourts();
+
+/** 試合にコートの配信を割り当てる */
+function withCourt(m: Match): Match {
+  const n = COURT_ASSIGNMENTS[m.id];
+  const court = n === undefined ? undefined : courts.get(n);
+  if (!court) return m;
+  return { ...m, court: n, playbackUrl: court.playbackUrl, chatRoomArn: court.chatRoomArn };
+}
 
 const table = process.env.MATCHES_TABLE;
 if (!table) {
@@ -29,7 +62,7 @@ const client = DynamoDBDocumentClient.from(
 );
 
 const items = [
-  ...MOCK_MATCHES.map((m: Match) => ({ ...m, collection: "schedule" })),
+  ...MOCK_MATCHES.map((m: Match) => ({ ...withCourt(m), collection: "schedule" })),
   ...MOCK_ARCHIVES.map((m: Match) => ({ ...m, collection: "archive" })),
 ];
 
@@ -51,3 +84,6 @@ for (let i = 0; i < items.length; i += 25) {
 }
 
 console.log(`${items.length} 件を ${table} に書き込みました。`);
+for (const [id, n] of Object.entries(COURT_ASSIGNMENTS)) {
+  console.log(`  ${id} → ${courts.has(n) ? `コート${n}` : "見本映像(コートの値なし)"}`);
+}

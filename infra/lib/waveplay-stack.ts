@@ -2,7 +2,7 @@
 //
 //   DynamoDB(試合データ)
 //   Cognito(ログイン。ビーチショートとは別の利用者の名簿)
-//   IVS チャンネル(ライブ配信)・IVS Chat のルーム(ライブコメント)
+//   コートごとの IVS チャンネル(ライブ配信)・IVS Chat のルーム(ライブコメント)
 //   IAM ロール(Amplify で動く Web サーバーが DynamoDB を読む・コメント用の通行証を出す許可)
 //
 // ⚠️ IVS・IVS Chat は Sandbox の片付け(aws-nuke)で消えないので、使い終わったら
@@ -98,31 +98,44 @@ export class WavePlayStack extends Stack {
       useCognitoProvidedValues: true,
     });
 
-    // ---- IVS:ライブ配信のチャンネル ----
-    // 配信ソフト(OBS など)から映像を送り、視聴者は playbackUrl で見る。
-    // 💰 BASIC(最大 480p)。料金は配信している時間と、見られた時間だけかかる。置いておくだけなら無料
-    const channel = new ivs.CfnChannel(this, "LiveChannel", {
-      name: "waveplay-live",
-      type: "BASIC",
-      latencyMode: "LOW",
-      authorized: false, // いまは誰でも見られる(有料会員だけに見せるのは後で)
-    });
-    channel.applyRemovalPolicy(RemovalPolicy.DESTROY);
-    // 配信ソフトに入れる「ストリームキー」(配信用の合言葉)。CloudFormation では自動でできないので作る。
-    // 秘密の値なので Outputs には出さない(見かたは docs/aws-setup.md)
-    const streamKey = new ivs.CfnStreamKey(this, "LiveStreamKey", {
-      channelArn: channel.attrArn,
-    });
-    streamKey.applyRemovalPolicy(RemovalPolicy.DESTROY);
+    // ---- IVS:コートごとの配信(チャンネル + ストリームキー + コメントのルーム) ----
+    // 大会ではコートごとにカメラを置くので、「コート」を配信の単位にする。
+    // 試合のデータ(DynamoDB)に、どのコートの配信かを書いておく(scripts/seed-db.mts)。
+    // 試合のたびに作るのではなく、決まった数だけ作っておく(消し忘れを防ぐため。置いておくだけなら無料)。
+    // 数は cdk.json の courtCount で変える(減らすと、そのコートは消える)
+    const courtCount = Number(this.node.tryGetContext("courtCount") ?? 3);
+    const courts = Array.from({ length: courtCount }, (_, i) => {
+      const n = i + 1;
+      // コート1は、最初に作った waveplay-live の部品をそのまま使う(作り直すとストリームキーが変わるため)
+      const ids =
+        n === 1
+          ? { channel: "LiveChannel", key: "LiveStreamKey", room: "LiveChatRoom" }
+          : { channel: `Court${n}Channel`, key: `Court${n}StreamKey`, room: `Court${n}ChatRoom` };
 
-    // ---- IVS Chat:ライブコメントのルーム ----
-    // 💰 送られたメッセージの数で料金がかかる。荒らし対策も兼ねて、速さと長さに上限を付ける
-    const chatRoom = new ivschat.CfnRoom(this, "LiveChatRoom", {
-      name: "waveplay-live",
-      maximumMessageLength: 200, // 1回のコメントは200文字まで
-      maximumMessageRatePerSecond: 5, // ルーム全体で1秒に5件まで
+      // 配信ソフト(OBS など)から映像を送り、視聴者は playbackUrl で見る。
+      // 💰 BASIC(最大 480p)。料金は配信している時間と、見られた時間だけかかる
+      const channel = new ivs.CfnChannel(this, ids.channel, {
+        name: `waveplay-court-${n}`,
+        type: "BASIC",
+        latencyMode: "LOW",
+        authorized: false, // いまは誰でも見られる(有料会員だけに見せるのは後で)
+      });
+      channel.applyRemovalPolicy(RemovalPolicy.DESTROY);
+      // 配信ソフトに入れる「ストリームキー」(配信用の合言葉)。CloudFormation では自動でできないので作る。
+      // 秘密の値なので Outputs には出さない(見かたは docs/aws-setup.md)
+      const streamKey = new ivs.CfnStreamKey(this, ids.key, { channelArn: channel.attrArn });
+      streamKey.applyRemovalPolicy(RemovalPolicy.DESTROY);
+
+      // 💰 IVS Chat は送られたメッセージの数で料金がかかる。荒らし対策も兼ねて、速さと長さに上限を付ける
+      const chatRoom = new ivschat.CfnRoom(this, ids.room, {
+        name: `waveplay-court-${n}`,
+        maximumMessageLength: 200, // 1回のコメントは200文字まで
+        maximumMessageRatePerSecond: 5, // ルーム全体で1秒に5件まで
+      });
+      chatRoom.applyRemovalPolicy(RemovalPolicy.DESTROY);
+
+      return { n, channel, chatRoom };
     });
-    chatRoom.applyRemovalPolicy(RemovalPolicy.DESTROY);
 
     // ---- IAM ロール:Web サーバー用 ----
     // Amplify の「コンピューティングロール」にこのロールを設定すると、
@@ -133,11 +146,11 @@ export class WavePlayStack extends Stack {
     });
     // 画面は読むだけ。書き込み(npm run db:seed)は PC からログインして行う
     matches.grantReadData(webRole);
-    // ログインした人に、コメント用の通行証(チャットトークン)を出す。このルームだけ
+    // コメント用の通行証(チャットトークン)を出す。WavePlay のルームだけ
     webRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ["ivschat:CreateChatToken"],
-        resources: [chatRoom.attrArn],
+        resources: courts.map((c) => c.chatRoom.attrArn),
       }),
     );
 
@@ -158,21 +171,18 @@ export class WavePlayStack extends Stack {
       value: domain.baseUrl(),
       description: "COGNITO_DOMAIN",
     });
-    new CfnOutput(this, "IvsPlaybackUrl", {
-      value: channel.attrPlaybackUrl,
-      description: "NEXT_PUBLIC_IVS_PLAYBACK_URL(視聴用。公開してよい値)",
-    });
-    new CfnOutput(this, "IvsIngestServer", {
-      value: `rtmps://${channel.attrIngestEndpoint}:443/app/`,
-      description: "配信ソフト(OBS)の「サーバー」に入れる",
-    });
-    new CfnOutput(this, "IvsChannelArn", {
-      value: channel.attrArn,
-      description: "ストリームキーを見るときに使う(aws ivs list-stream-keys)",
-    });
-    new CfnOutput(this, "IvsChatRoomArn", {
-      value: chatRoom.attrArn,
-      description: "IVS_CHAT_ROOM_ARN",
+    // コートごとの値。npm run db:seed が cdk-outputs.json から読んで、試合のデータに入れる
+    new CfnOutput(this, "IvsCourts", {
+      value: this.toJsonString(
+        courts.map((c) => ({
+          court: c.n,
+          playbackUrl: c.channel.attrPlaybackUrl, // 視聴用(公開してよい値)
+          ingestServer: `rtmps://${c.channel.attrIngestEndpoint}:443/app/`, // OBS の「サーバー」
+          channelArn: c.channel.attrArn, // ストリームキーを見るときに使う
+          chatRoomArn: c.chatRoom.attrArn,
+        })),
+      ),
+      description: "コートごとの配信とコメントのルーム",
     });
     new CfnOutput(this, "WebServerRoleArn", {
       value: webRole.roleArn,

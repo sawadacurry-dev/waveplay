@@ -28,17 +28,11 @@ OBSからAWS IVSへ配信する手順は **[docs/streaming-setup.md](docs/stream
 デフォルトでは、AWSが公式に公開しているデモ用の再生URLを使うため、
 設定なしでプレイヤーの動作確認ができます。
 
-自分のチャンネルに切り替える場合は、AWSコンソールでIVSチャンネルを作成し、
-発行された `Playback URL` を `.env.local` に設定してください。
-
-```bash
-cp .env.example .env.local
-# NEXT_PUBLIC_IVS_PLAYBACK_URL に Playback URL を貼り付ける
-```
-
-プレイヤー側 (`components/player/IVSPlayer.tsx`) の実装は変更不要です。
-試合ごとに別チャンネルを割り当てたい場合は、各 `Match` オブジェクトの
-`playbackUrl` に直接URLを設定します。
+自分の配信は「コート」ごとの IVS チャンネルとコメントのルームで行います(`infra` で作る。既定は3コート)。
+どの試合がどのコートかは `scripts/seed-db.mts` の `COURT_ASSIGNMENTS` に書き、
+`npm run db:seed` で試合のデータ(DynamoDB)に再生URLとルームを入れます。
+コートのない試合は見本映像を再生し、コメントはそのタブの中だけで動きます。
+手順は [docs/aws-setup.md](docs/aws-setup.md) の手順9を見てください。
 
 ## 現在の実装状況
 

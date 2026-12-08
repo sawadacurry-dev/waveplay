@@ -1,14 +1,17 @@
-// POST /api/chat/token … ライブコメント(IVS Chat)に入るための通行証(チャットトークン)を出す。
+// POST /api/chat/token  { matchId } … その試合のライブコメント(IVS Chat)に入るための
+// 通行証(チャットトークン)を出す。
 //
 //   ログインしている人 … コメントを「見る」と「書く」ができる通行証
 //   ログインしていない人 … 「見る」だけの通行証
 //
+// ルームは試合のデータ(chatRoomArn。コートごとに1つ)で決まる。画面からはルームを指定させない。
 // 通行証は IVS Chat のルームに直接つなぐためのもので、60分で切れる(切れたら画面がまたここに来る)。
-// IVS_CHAT_ROOM_ARN が設定されていなければ 404 を返し、画面はこれまでどおり自分の画面の中だけで動く。
+// その試合にルームがなければ 404 を返し、画面はこれまでどおり自分の画面の中だけで動く。
 
 import { randomUUID } from "node:crypto";
 import { CreateChatTokenCommand, IvschatClient } from "@aws-sdk/client-ivschat";
 import { NextResponse, type NextRequest } from "next/server";
+import { getMatchById } from "@/lib/api/matches";
 import { AUTH_DRIVER, ID_COOKIE, verifyIdToken } from "@/lib/auth/session";
 
 const REGION = process.env.AWS_REGION ?? "ap-northeast-1";
@@ -24,7 +27,10 @@ function displayNameFromEmail(email: string): string {
 }
 
 export async function POST(request: NextRequest) {
-  const roomArn = process.env.IVS_CHAT_ROOM_ARN;
+  const body = (await request.json().catch(() => null)) as { matchId?: unknown } | null;
+  const matchId = typeof body?.matchId === "string" ? body.matchId.slice(0, 100) : "";
+  const match = matchId ? await getMatchById(matchId) : undefined;
+  const roomArn = match?.status === "live" ? match.chatRoomArn : undefined;
   if (!roomArn) {
     return NextResponse.json({ error: "chat_disabled" }, { status: 404 });
   }

@@ -91,7 +91,7 @@ export default async function LivePage({ params }: LivePageProps) {
           </div>
 
           <div className="px-4 pb-6 sm:px-6 lg:px-0 lg:pb-0">
-            <LiveCommentPanel />
+            <LiveCommentPanel matchId={match.id} />
           </div>
         </div>
 

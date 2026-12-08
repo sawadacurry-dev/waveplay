@@ -1,6 +1,7 @@
 {
   "app": "npx tsx bin/app.ts",
   "context": {
+    "courtCount": 3,
     "webOrigins": "http://localhost:3000,http://localhost:3001,https://main.d3gz02ajjufvic.amplifyapp.com"
   }
 }

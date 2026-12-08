@@ -16,9 +16,9 @@ AWS は**ビーチショートと同じアカウント・同じやり方**を使
   - ⚠️ 使える地域は **東京(ap-northeast-1)と us-east-1 だけ**。IVS は東京に作ります。
   - ⚠️ Sandbox の最後の片付け(aws-nuke)は IVS・IVS Chat を**消してくれません**。
     使い終わったら、チャンネル・チャットルーム・ステージを**自分で削除**します。
-  - 2026-12-07 に IVS チャンネル `waveplay-live`(BASIC)とチャットルームを作った。
-    注目試合(match-001)のプレイヤーは自分のチャンネルを、ほかの試合は AWS の見本映像を再生する。
-    ライブコメントは IVS Chat でほかの視聴者と共有される(手順9)
+  - 2026-12-07 に IVS チャンネル(BASIC)とチャットルームを作り、OBS からの配信を確認した。
+    2026-12-08 に**コートごと**(3コート)に分けた。試合1〜3(match-001〜003)はコート1〜3の配信と
+    コメントを使い、ほかの試合は AWS の見本映像を再生する(手順9)
 - **手順1〜7は 2026-12-05 に実施済み。**
   - `WavePlay` スタックを作り、仮データ13件を入れた。画面が DynamoDB から読んでいることを確認した
     (表の値を変えると画面の数字も変わった)
@@ -94,8 +94,8 @@ npx cdk diff --profile beach-shorts
 |---|---|
 | DynamoDB の表(Matches) | 試合データ |
 | Cognito(Users・LoginDomain・WebClient・LoginBranding) | ログイン・新規登録の画面と、利用者の名簿 |
-| IVS チャンネル・ストリームキー(LiveChannel・LiveStreamKey) | ライブ配信(手順9) |
-| IVS Chat のルーム(LiveChatRoom) | ライブコメント。1回200文字まで・ルーム全体で1秒に5件まで |
+| コートごとの IVS チャンネル・ストリームキー(コート1は LiveChannel・LiveStreamKey、2以降は Court2Channel…) | ライブ配信(手順9)。数は `infra/cdk.json` の `courtCount`(既定3) |
+| コートごとの IVS Chat のルーム(LiveChatRoom・Court2ChatRoom…) | ライブコメント。1回200文字まで・ルーム全体で1秒に5件まで |
 | IAM ロール(WebServerRole) | Amplify に載せたとき、サーバーが表を**読む**ための許可と、コメント用の通行証を出す許可 |
 
 問題なければ作ります。
@@ -203,22 +203,22 @@ aws amplify start-job --app-id <アプリID> --branch-name main --job-type RELEA
 
 ## 9. ライブ配信をする(IVS)
 
-`cdk deploy` の最後に出る値(`infra/cdk-outputs.json` にもある)を使います。
+配信は**コート**ごとです。コートごとに、チャンネル・ストリームキー・コメントのルームが1組あります。
+`cdk deploy` の最後に出る `IvsCourts`(`infra/cdk-outputs.json` にもある)に、コートごとの値が並んでいます。
+環境変数に書くものはありません。
 
-1. `.env.local` と Amplify の環境変数に、次の2つを入れる(Amplify は手順8-2の命令の最後に足す)
+1. **どの試合をどのコートで配信するか決める**:`scripts/seed-db.mts` の `COURT_ASSIGNMENTS`
+   (いまは match-001 → コート1、match-002 → コート2、match-003 → コート3)
 
-```
-NEXT_PUBLIC_IVS_PLAYBACK_URL=IvsPlaybackUrl の値
-IVS_CHAT_ROOM_ARN=IvsChatRoomArn の値
-```
-
-2. 仮データを入れ直す(`npm run db:seed`)。注目試合(match-001)の再生先が、自分のチャンネルになる
+2. 仮データを入れ直す(`npm run db:seed`)。最後に、試合ごとのコートが表示される。
+   コートを割り当てた試合は、その再生URLとコメントのルームを使うようになる
 
 3. **ストリームキー(配信用の合言葉)を自分で見る**。秘密の値なので、コードや README には書かず、
-   人にも見せない(知られると、だれでもこのチャンネルで配信できてしまう)
+   人にも見せない(知られると、だれでもこのチャンネルで配信できてしまう)。
+   `<channelArn>` は `IvsCourts` の、配信したいコートの `channelArn`
 
 ```powershell
-aws ivs list-stream-keys --channel-arn <IvsChannelArn> --region ap-northeast-1 --profile beach-shorts
+aws ivs list-stream-keys --channel-arn <channelArn> --region ap-northeast-1 --profile beach-shorts
 aws ivs get-stream-key --arn <上で出た arn> --region ap-northeast-1 --profile beach-shorts
 ```
 
@@ -226,11 +226,12 @@ aws ivs get-stream-key --arn <上で出た arn> --region ap-northeast-1 --profil
 
 4. **OBS(配信ソフト)に入れる**:設定 → 配信
    - サービス:カスタム
-   - サーバー:`IvsIngestServer` の値(`rtmps://…:443/app/`)
+   - サーバー:そのコートの `ingestServer`(`rtmps://…:443/app/`)
    - ストリームキー:3 の値
    - 出力の設定は、BASIC チャンネルに合わせて **解像度 852×480 以下・映像ビットレート 1,500 kbps 以下・キーフレーム間隔 2秒**
+   - 何コートも同時に配信するときは、コートごとに別の PC(または別の配信アプリ)を使う
 
-5. 「配信開始」を押し、WavePlay の注目試合を開く。数秒〜10秒ほどで映像が出る
+5. 「配信開始」を押し、そのコートを割り当てた試合のページを開く。数秒〜10秒ほどで映像が出る
    (それまでは「まだ配信が始まっていません」)
 
 6. 終わったら OBS の「**配信終了**」を押す
@@ -248,7 +249,9 @@ aws ivs delete-stream-key --arn <ストリームキーの arn> --region ap-north
 - ログインしている人は書ける。ログインしていない人は読むだけ
 - 名前は、メールアドレスの頭3文字 + `***` で出る(メールアドレスをほかの人に見せないため)。
   ニックネームを登録できるようにしたら、そちらに切り替える
-- いまはルームが1つだけなので、どの試合の画面のコメントも同じ場所に流れる
+- コメントは試合(のコート)ごとに分かれる。同じコートの試合は同じルームを使う
+  (コートで次の試合を配信するときは、`COURT_ASSIGNMENTS` を書き換えて `npm run db:seed`)
+- コートを割り当てていない試合のコメントは、そのタブの中だけで動く(ほかの人には届かない)
 - ページを開いたあとに流れたコメントだけが出る(過去のコメントは残らない)
 
 ## うまくいかないとき
@@ -291,5 +294,5 @@ Amplify のアプリは CDK の外で作るので、AWS コンソールの Ampli
 ## これから(まだやっていない)
 
 - 契約プランをサーバーの DB に置く(いまはブラウザの localStorage。決済(Stripe)と一緒に)
-- IVS の続き:試合ごとのチャンネルとチャットルーム、録画(アーカイブ)、有料会員だけが見られる設定、
-  コメントのニックネーム
+- IVS の続き:録画(アーカイブ)、有料会員だけが見られる設定、コメントのニックネーム、
+  試合とコートの割り当てを画面から変えられるようにする(いまは seed スクリプトを書き換える)

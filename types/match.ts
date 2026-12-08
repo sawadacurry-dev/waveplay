@@ -52,6 +52,8 @@ export interface Match {
   thumbnailUrl?: string;
   // AWS IVS再生用
   playbackUrl?: string; // https://xxxx.m3u8 (ライブ)
+  court?: number; // 配信しているコートの番号(infra のコートごとのチャンネル)
+  chatRoomArn?: string; // ライブコメントのルーム(IVS Chat)。ないときはコメントがタブの中だけで動く
   archiveUrl?: string; // アーカイブ動画URL
   archiveDurationLabel?: string; // 例: "47分"
   archiveViews?: number;
