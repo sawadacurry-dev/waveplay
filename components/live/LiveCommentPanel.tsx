@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Send } from "lucide-react";
 import type { ChatRoom } from "amazon-ivs-chat-messaging";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -66,7 +67,8 @@ export function LiveCommentPanel({ matchId }: { matchId: string }) {
   const listRef = useRef<HTMLDivElement>(null);
 
   // ログイン状態がわかってからつなぐ(ログインしているかで、もらえる通行証が変わるため)。
-  // 試合が変わったら(別の試合のページに移ったら)、そのルームにつなぎ直す
+  // 試合が変わったら(別の試合のページに移ったら)、そのルームにつなぎ直す。
+  // ニックネームを変えたときも、新しい名前の通行証でつなぎ直す
   useEffect(() => {
     if (isLoading) return;
     let cancelled = false;
@@ -137,7 +139,7 @@ export function LiveCommentPanel({ matchId }: { matchId: string }) {
       setComments([]);
       setMode({ kind: "connecting" });
     };
-  }, [isLoading, user?.id, matchId]);
+  }, [isLoading, user?.id, user?.nickname, matchId]);
 
   // 新しいコメントは末尾に追加されるため、追加のたびに最下部へ送る。
   // これが無いと自分の投稿がスクロール外に隠れて見えない。
@@ -221,6 +223,14 @@ export function LiveCommentPanel({ matchId }: { matchId: string }) {
           <Send className="h-4 w-4" />
         </Button>
       </form>
+      {mode.kind === "live" && mode.canSend && !user?.nickname && (
+        <p className="px-3 pb-3 text-xs text-slate-400">
+          コメントの名前は、メールアドレスの頭3文字で出ます。{" "}
+          <Link href="/account" className="text-sky-400 underline-offset-2 hover:underline">
+            ニックネームを決める
+          </Link>
+        </p>
+      )}
     </Card>
   );
 }

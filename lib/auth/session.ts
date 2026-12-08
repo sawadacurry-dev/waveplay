@@ -29,7 +29,15 @@ export const LOGIN_COOKIE = "wp_login";
 export const ID_COOKIE_MAX_AGE = 60 * 60; // 1時間
 export const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30日
 
-export type SessionUser = { userId: string; email: string; isAdmin: boolean };
+export type SessionUser = {
+  userId: string;
+  /** Cognito の中での名前(管理用の命令で使う。画面には出さない) */
+  username: string;
+  email: string;
+  /** ライブコメントに出す名前。まだ決めていなければ "" */
+  nickname: string;
+  isAdmin: boolean;
+};
 
 /** Cognito の管理者グループの名前(infra/lib/waveplay-stack.ts の AdminsGroup) */
 export const ADMIN_GROUP = "admins";
@@ -67,6 +75,25 @@ export function cookieOptions(request: Request, maxAgeSeconds: number) {
   };
 }
 
+/**
+ * Server Action の中でクッキーを書くときの設定(Request がないので、APP_URL だけで https か決める。
+ * PC では APP_URL を書かないので http 扱い、公開サイトでは https)
+ */
+export function actionCookieOptions(maxAgeSeconds: number) {
+  return {
+    httpOnly: true,
+    secure: (process.env.APP_URL ?? "").startsWith("https://"),
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: maxAgeSeconds,
+  };
+}
+
+/** ユーザープールの ID(管理用の命令で使う) */
+export function userPoolId(): string {
+  return settings().userPoolId;
+}
+
 function makeVerifier() {
   const { userPoolId, clientId } = settings();
   // Cognito の公開鍵で署名・有効期限・発行元を確かめる(公開鍵は一度読んだら覚えておく)
@@ -82,9 +109,12 @@ export async function verifyIdToken(token: string | undefined): Promise<SessionU
     const payload = await verifier.verify(token);
     // 入っているグループ(署名で守られているので、書き換えられていない)
     const groups = payload["cognito:groups"];
+    const username = payload["cognito:username"];
     return {
       userId: payload.sub,
+      username: typeof username === "string" ? username : payload.sub,
       email: typeof payload.email === "string" ? payload.email : "",
+      nickname: typeof payload.nickname === "string" ? payload.nickname : "",
       isAdmin: Array.isArray(groups) && groups.includes(ADMIN_GROUP),
     };
   } catch {
@@ -112,7 +142,8 @@ export function authorizeUrl(
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: "openid email",
+    // profile:ニックネーム(nickname)を ID トークンに入れるため
+    scope: "openid email profile",
     state,
     code_challenge: codeChallenge,
     code_challenge_method: "S256",

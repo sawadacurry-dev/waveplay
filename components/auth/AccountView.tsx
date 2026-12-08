@@ -8,6 +8,7 @@ import { PLANS } from "@/types/user";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import Link from "next/link";
+import { NicknameForm } from "./NicknameForm";
 
 export function AccountView() {
   const { mode, user, isLoading, logout } = useAuth();
@@ -84,6 +85,8 @@ export function AccountView() {
           </div>
         </dl>
       </Card>
+
+      {mode === "cognito" && <NicknameForm />}
 
       {user.isAdmin && (
         <Card className="p-6">

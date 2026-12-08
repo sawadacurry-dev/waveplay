@@ -18,8 +18,8 @@ const REGION = process.env.AWS_REGION ?? "ap-northeast-1";
 let client: IvschatClient | undefined;
 
 /**
- * コメント欄に出す名前。メールアドレスをそのまま見せると、ほかの視聴者に知られてしまうので、
- * 頭の3文字だけを使う(ニックネームを登録できるようになったら、そちらに置き換える)。
+ * ニックネームを決めていない人の、コメント欄に出す名前。メールアドレスをそのまま見せると、ほかの視聴者に知られてしまうので、
+ * 頭の3文字だけを使う。
  */
 function displayNameFromEmail(email: string): string {
   const local = email.split("@")[0] ?? "";
@@ -46,7 +46,10 @@ export async function POST(request: NextRequest) {
         roomIdentifier: roomArn,
         userId: user ? user.userId : `guest-${randomUUID()}`,
         capabilities: user ? ["SEND_MESSAGE"] : [],
-        attributes: { displayName: user ? displayNameFromEmail(user.email) : "ゲスト" },
+        // ニックネームがあればそれ、なければメールアドレスの頭3文字
+        attributes: {
+          displayName: user ? user.nickname || displayNameFromEmail(user.email) : "ゲスト",
+        },
         sessionDurationInMinutes: 60,
       }),
     );

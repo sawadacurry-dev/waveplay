@@ -81,7 +81,8 @@ export class WavePlayStack extends Stack {
       authFlows: { userSrp: true },
       oAuth: {
         flows: { authorizationCodeGrant: true },
-        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
+        // profile:ニックネーム(nickname)を ID トークンに入れるため
+        scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
         // ログインのあとに戻ってくる場所・ログアウトのあとに戻る場所
         callbackUrls: webOrigins.map((o) => `${o}/api/auth/callback`),
         logoutUrls: webOrigins.map((o) => `${o}/`),
@@ -156,6 +157,15 @@ export class WavePlayStack extends Stack {
     // 消すこと(DeleteItem)はまだ画面にないので許可しない
     matches.grantReadData(webRole);
     matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem");
+    // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
+    // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
+    webRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["cognito-idp:AdminUpdateUserAttributes"],
+        resources: [userPool.userPoolArn],
+      }),
+    );
+
     // コメント用の通行証(チャットトークン)を出す。WavePlay のルームだけ
     webRole.addToPolicy(
       new iam.PolicyStatement({

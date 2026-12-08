@@ -40,6 +40,8 @@ interface AuthContextValue {
   startLogin: (next: string, screen?: "login" | "signup") => void;
   logout: () => void;
   subscribe: (planId: PlanId) => void;
+  /** ニックネームを保存できたあと、画面の表示をそろえる(保存はサーバーの app/account/actions.ts) */
+  applyNickname: (nickname: string) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -67,11 +69,19 @@ function readPlan(userId: string): PlanId | null {
 }
 
 /** サーバーが返したログイン中の人を、画面で使う User の形にする */
-function toUser(session: { userId: string; email: string; isAdmin?: boolean }): User {
-  const namePart = session.email.split("@")[0] || "ユーザー";
+type SessionResponse = {
+  userId: string;
+  email: string;
+  nickname?: string;
+  isAdmin?: boolean;
+};
+
+function toUser(session: SessionResponse): User {
+  const namePart = session.nickname || session.email.split("@")[0] || "ユーザー";
   return {
     id: session.userId,
     name: namePart,
+    nickname: session.nickname ?? "",
     email: session.email,
     avatarInitial: namePart.charAt(0).toUpperCase(),
     planId: readPlan(session.userId),
@@ -95,7 +105,7 @@ export function AuthProvider({
     let cancelled = false;
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : { user: null }))
-      .then((data: { user: { userId: string; email: string; isAdmin?: boolean } | null }) => {
+      .then((data: { user: SessionResponse | null }) => {
         if (!cancelled) setUser(data.user ? toUser(data.user) : null);
       })
       .catch(() => {
@@ -196,9 +206,17 @@ export function AuthProvider({
     [mode, user, persist]
   );
 
+  const applyNickname = useCallback((nickname: string) => {
+    setUser((prev) =>
+      prev
+        ? { ...prev, nickname, name: nickname, avatarInitial: nickname.charAt(0).toUpperCase() }
+        : prev
+    );
+  }, []);
+
   const value = useMemo(
-    () => ({ mode, user, isLoading, login, startLogin, logout, subscribe }),
-    [mode, user, isLoading, login, startLogin, logout, subscribe]
+    () => ({ mode, user, isLoading, login, startLogin, logout, subscribe, applyNickname }),
+    [mode, user, isLoading, login, startLogin, logout, subscribe, applyNickname]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
