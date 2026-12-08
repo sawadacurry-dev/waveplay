@@ -67,7 +67,7 @@ function readPlan(userId: string): PlanId | null {
 }
 
 /** サーバーが返したログイン中の人を、画面で使う User の形にする */
-function toUser(session: { userId: string; email: string }): User {
+function toUser(session: { userId: string; email: string; isAdmin?: boolean }): User {
   const namePart = session.email.split("@")[0] || "ユーザー";
   return {
     id: session.userId,
@@ -75,6 +75,7 @@ function toUser(session: { userId: string; email: string }): User {
     email: session.email,
     avatarInitial: namePart.charAt(0).toUpperCase(),
     planId: readPlan(session.userId),
+    isAdmin: session.isAdmin === true,
   };
 }
 
@@ -94,7 +95,7 @@ export function AuthProvider({
     let cancelled = false;
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : { user: null }))
-      .then((data: { user: { userId: string; email: string } | null }) => {
+      .then((data: { user: { userId: string; email: string; isAdmin?: boolean } | null }) => {
         if (!cancelled) setUser(data.user ? toUser(data.user) : null);
       })
       .catch(() => {

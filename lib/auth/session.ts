@@ -29,7 +29,10 @@ export const LOGIN_COOKIE = "wp_login";
 export const ID_COOKIE_MAX_AGE = 60 * 60; // 1時間
 export const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30日
 
-export type SessionUser = { userId: string; email: string };
+export type SessionUser = { userId: string; email: string; isAdmin: boolean };
+
+/** Cognito の管理者グループの名前(infra/lib/waveplay-stack.ts の AdminsGroup) */
+export const ADMIN_GROUP = "admins";
 
 /**
  * Cognito の設定(infra の deploy の最後に表示される値。秘密の値ではない)。
@@ -77,9 +80,12 @@ export async function verifyIdToken(token: string | undefined): Promise<SessionU
   verifier ??= makeVerifier();
   try {
     const payload = await verifier.verify(token);
+    // 入っているグループ(署名で守られているので、書き換えられていない)
+    const groups = payload["cognito:groups"];
     return {
       userId: payload.sub,
       email: typeof payload.email === "string" ? payload.email : "",
+      isAdmin: Array.isArray(groups) && groups.includes(ADMIN_GROUP),
     };
   } catch {
     return null;

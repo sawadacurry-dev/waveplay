@@ -15,7 +15,9 @@ import { MOCK_ARCHIVES, MOCK_MATCHES } from "../lib/api/mock-data";
 process.loadEnvFile?.(".env.local");
 
 /**
- * どの試合を、どのコートの配信(IVS のチャンネルとコメントのルーム)にするか。
+ * 仮データを入れたときの、どの試合をどのコートの配信(IVS のチャンネルとコメントのルーム)にするか。
+ * 入れたあとは、管理画面(/admin)から変えられる。
+ * ⚠️ もう一度 seed すると、仮データの試合は管理画面で直した内容が元に戻る(管理画面で作った試合は残る)。
  * コートは infra で作ったもの(infra/cdk.json の courtCount)。ここにない試合は AWS の見本映像になる。
  */
 const COURT_ASSIGNMENTS: Record<string, number> = {
@@ -64,6 +66,14 @@ const client = DynamoDBDocumentClient.from(
 const items = [
   ...MOCK_MATCHES.map((m: Match) => ({ ...withCourt(m), collection: "schedule" })),
   ...MOCK_ARCHIVES.map((m: Match) => ({ ...m, collection: "archive" })),
+  // コートの行(管理画面で試合にコートを割り当てるときに使う)
+  ...[...courts.values()].map((c) => ({
+    id: `court-${c.court}`,
+    collection: "court",
+    court: c.court,
+    playbackUrl: c.playbackUrl,
+    chatRoomArn: c.chatRoomArn,
+  })),
 ];
 
 // DynamoDB は1回に25件までしかまとめて書けない

@@ -12,25 +12,41 @@ import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  PutCommand,
+  ScanCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import type { Match } from "@/types/match";
 import { MOCK_ARCHIVES, MOCK_MATCHES } from "./mock-data";
 
 export const DB_DRIVER = (process.env.DB_DRIVER ?? "mock") as "mock" | "dynamodb";
 
 /**
- * 表の中で、その行がどちらの一覧に属するか。
+ * 表の中で、その行がどれに属するか。
  * - schedule: 今日の試合(ライブ・配信予定・終わった試合)
  * - archive:  アーカイブ一覧に並ぶ動画
+ * - court:    コートごとの配信(IVS の再生URLとコメントのルーム)。試合ではない。
+ *             npm run db:seed が infra/cdk-outputs.json から入れる
  */
-export type Collection = "schedule" | "archive";
+export type Collection = "schedule" | "archive" | "court";
 
 /** DynamoDB の1行 = 試合1件 + どちらの一覧か */
-export type MatchItem = Match & { collection: Collection };
+export type MatchItem = Match & { collection: "schedule" | "archive" };
+
+/** コートの行(id は "court-1" のような形) */
+export interface Court {
+  court: number;
+  playbackUrl: string;
+  chatRoomArn: string;
+}
+type CourtItem = Court & { id: string; collection: "court" };
 
 export interface MatchCollections {
   schedule: Match[];
   archives: Match[];
+  courts: Court[];
 }
 
 let client: DynamoDBDocumentClient | undefined;
@@ -52,16 +68,16 @@ function requireTableName() {
   return name;
 }
 
-async function scanAll(): Promise<MatchItem[]> {
+async function scanAll(): Promise<(MatchItem | CourtItem)[]> {
   // 💰 試合の数が少ないうちは表を丸ごと読むのがいちばん簡単で、費用もほぼかからない。
   // 数千件を超えたら、status や開始日時で引ける索引(GSI)を足して Query に変える。
-  const items: MatchItem[] = [];
+  const items: (MatchItem | CourtItem)[] = [];
   let startKey: Record<string, unknown> | undefined;
   do {
     const res = await getClient().send(
       new ScanCommand({ TableName: requireTableName(), ExclusiveStartKey: startKey }),
     );
-    items.push(...((res.Items ?? []) as MatchItem[]));
+    items.push(...((res.Items ?? []) as (MatchItem | CourtItem)[]));
     startKey = res.LastEvaluatedKey;
   } while (startKey);
   return items;
@@ -79,7 +95,7 @@ function stripCollection(item: MatchItem): Match {
  */
 export const loadMatches = cache(async (): Promise<MatchCollections> => {
   if (DB_DRIVER !== "dynamodb") {
-    return { schedule: MOCK_MATCHES, archives: MOCK_ARCHIVES };
+    return { schedule: MOCK_MATCHES, archives: MOCK_ARCHIVES, courts: [] };
   }
 
   // DB の中身は変わるので、ビルドのときに読んで固定せず、アクセスのたびに読む
@@ -87,17 +103,80 @@ export const loadMatches = cache(async (): Promise<MatchCollections> => {
 
   const items = await scanAll();
   const byStartTime = (a: Match, b: Match) => a.startTime.localeCompare(b.startTime);
+  const matches = items.filter((i): i is MatchItem => i.collection !== "court");
 
   return {
     // 今日の試合は開始が早い順
-    schedule: items
+    schedule: matches
       .filter((i) => i.collection === "schedule")
       .map(stripCollection)
       .sort(byStartTime),
     // アーカイブは新しい順
-    archives: items
+    archives: matches
       .filter((i) => i.collection === "archive")
       .map(stripCollection)
       .sort((a, b) => byStartTime(b, a)),
+    courts: items
+      .filter((i): i is CourtItem => i.collection === "court")
+      .map(({ court, playbackUrl, chatRoomArn }) => ({ court, playbackUrl, chatRoomArn }))
+      .sort((a, b) => a.court - b.court),
   };
 });
+
+// ---- 書き込み(管理画面から。呼ぶ前に、管理者かどうかを必ず確かめる) ----
+
+/** 書き込みは DynamoDB のときだけ(仮データは書き換えられない) */
+export function canWrite(): boolean {
+  return DB_DRIVER === "dynamodb";
+}
+
+/** 新しい試合を「今日の試合」に入れる。同じ id がすでにあれば失敗する */
+export async function createScheduleMatch(match: Match): Promise<void> {
+  await getClient().send(
+    new PutCommand({
+      TableName: requireTableName(),
+      Item: { ...match, collection: "schedule" },
+      ConditionExpression: "attribute_not_exists(id)",
+    }),
+  );
+}
+
+/**
+ * 「今日の試合」の一部の項目を書き換える。set は書き換える値、remove は消す項目。
+ * 試合がない・アーカイブの行・コートの行のときは失敗する(ConditionalCheckFailedException)
+ */
+export async function updateScheduleMatch(
+  id: string,
+  set: Partial<Omit<Match, "id">>,
+  remove: (keyof Omit<Match, "id">)[] = [],
+): Promise<void> {
+  const names: Record<string, string> = { "#collection": "collection" };
+  const values: Record<string, unknown> = { ":schedule": "schedule" };
+  const setParts: string[] = [];
+  for (const [key, value] of Object.entries(set)) {
+    if (value === undefined) continue;
+    names[`#${key}`] = key;
+    values[`:${key}`] = value;
+    setParts.push(`#${key} = :${key}`);
+  }
+  for (const key of remove) names[`#${key}`] = key;
+
+  const expression = [
+    setParts.length ? `SET ${setParts.join(", ")}` : "",
+    remove.length ? `REMOVE ${remove.map((k) => `#${k}`).join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (!expression) return;
+
+  await getClient().send(
+    new UpdateCommand({
+      TableName: requireTableName(),
+      Key: { id },
+      UpdateExpression: expression,
+      ConditionExpression: "attribute_exists(id) AND #collection = :schedule",
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
+    }),
+  );
+}

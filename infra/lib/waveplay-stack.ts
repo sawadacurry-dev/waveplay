@@ -91,6 +91,14 @@ export class WavePlayStack extends Stack {
       refreshTokenValidity: Duration.days(30), // 30日間はログインしたままにできる
     });
 
+    // 管理者のグループ。ここに入れた人だけが管理画面(/admin)を使える。
+    // 入れるのは AWS コンソールか CLI で手で行う(docs/aws-setup.md の手順10)。画面からは入れられない
+    new cognito.CfnUserPoolGroup(this, "AdminsGroup", {
+      userPoolId: userPool.userPoolId,
+      groupName: "admins",
+      description: "WavePlay の管理画面を使える人",
+    });
+
     // マネージドログインの見た目(Cognito の標準のデザインを使う)
     new cognito.CfnManagedLoginBranding(this, "LoginBranding", {
       userPoolId: userPool.userPoolId,
@@ -144,8 +152,10 @@ export class WavePlayStack extends Stack {
       assumedBy: new iam.ServicePrincipal("amplify.amazonaws.com"),
       description: "WavePlay web server: read matches from DynamoDB",
     });
-    // 画面は読むだけ。書き込み(npm run db:seed)は PC からログインして行う
+    // 画面は読む。管理画面(管理者だけ)から試合を作る・直すために、書き込みも許可する。
+    // 消すこと(DeleteItem)はまだ画面にないので許可しない
     matches.grantReadData(webRole);
+    matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem");
     // コメント用の通行証(チャットトークン)を出す。WavePlay のルームだけ
     webRole.addToPolicy(
       new iam.PolicyStatement({

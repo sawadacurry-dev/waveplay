@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { CreditCard, LogOut, Mail, User as UserIcon } from "lucide-react";
+import { CreditCard, LogOut, Mail, Settings, User as UserIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { PLANS } from "@/types/user";
 import { Card } from "@/components/ui/Card";
@@ -84,6 +84,21 @@ export function AccountView() {
           </div>
         </dl>
       </Card>
+
+      {user.isAdmin && (
+        <Card className="p-6">
+          <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-200">
+            <Settings className="h-4 w-4" />
+            管理者
+          </h2>
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm text-slate-400">試合の作成・配信するコート・スコアの更新</p>
+            <Link href="/admin">
+              <Button variant="secondary">管理画面を開く</Button>
+            </Link>
+          </div>
+        </Card>
+      )}
 
       <button
         onClick={() => {

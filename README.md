@@ -29,8 +29,8 @@ OBSからAWS IVSへ配信する手順は **[docs/streaming-setup.md](docs/stream
 設定なしでプレイヤーの動作確認ができます。
 
 自分の配信は「コート」ごとの IVS チャンネルとコメントのルームで行います(`infra` で作る。既定は3コート)。
-どの試合がどのコートかは `scripts/seed-db.mts` の `COURT_ASSIGNMENTS` に書き、
-`npm run db:seed` で試合のデータ(DynamoDB)に再生URLとルームを入れます。
+どの試合をどのコートで配信するかは、管理画面(`/admin`。Cognito の admins グループの人だけ)で選びます。
+最初の仮データの割り当ては `scripts/seed-db.mts` の `COURT_ASSIGNMENTS` で、`npm run db:seed` が入れます。
 コートのない試合は見本映像を再生し、コメントはそのタブの中だけで動きます。
 手順は [docs/aws-setup.md](docs/aws-setup.md) の手順9を見てください。
 

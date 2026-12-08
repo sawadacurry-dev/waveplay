@@ -4,6 +4,7 @@ export interface User {
   email: string;
   avatarInitial: string; // アバター画像の代わりに頭文字を表示(MVP)
   planId: PlanId | null; // null = 無料/未契約
+  isAdmin?: boolean; // 管理画面へのリンクを出すかどうか(本当に使えるかはサーバーが毎回確かめる)
 }
 
 export type PlanId = "basic" | "premium";
