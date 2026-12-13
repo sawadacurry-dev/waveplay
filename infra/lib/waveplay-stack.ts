@@ -41,6 +41,20 @@ export class WavePlayStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
+    // ---- DynamoDB:応援(lib/api/engagement.ts が読み書きする) ----
+    // 試合の表とは分ける(試合の表は画面を開くたびに丸ごと読むので、応援の行を混ぜると重くなる)。
+    //   pk = "match#<試合id>"、sk = "cheer"            → その試合の応援の合計(home / away)
+    //   pk = "match#<試合id>"、sk = "cheer#<見ている人>" → その人が押した回数(押しすぎを止める。30日で自動で消える)
+    const engagement = new dynamodb.TableV2(this, "Engagement", {
+      partitionKey: { name: "pk", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "sk", type: dynamodb.AttributeType.STRING },
+      // 💰 使った分だけ払う
+      billing: dynamodb.Billing.onDemand(),
+      // 💰 expiresAt(秒)を過ぎた行は DynamoDB が無料で消す
+      timeToLiveAttribute: "expiresAt",
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
     // ---- Cognito:ログイン ----
     // メールアドレスとパスワードで登録・ログインする。画面は Cognito が用意する「マネージドログイン」(日本語)。
     // 💰 Essentials プランは月1万人まで無料
@@ -157,6 +171,8 @@ export class WavePlayStack extends Stack {
     // (消せるのは「今日の試合」の行だけ、という条件はアプリ側の ConditionExpression で付ける)
     matches.grantReadData(webRole);
     matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    // 応援:合計を読む・数を足す(消すことはしない)
+    engagement.grant(webRole, "dynamodb:GetItem", "dynamodb:UpdateItem");
     // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
     // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
     webRole.addToPolicy(
@@ -178,6 +194,10 @@ export class WavePlayStack extends Stack {
     new CfnOutput(this, "MatchesTable", {
       value: matches.tableName,
       description: "MATCHES_TABLE",
+    });
+    new CfnOutput(this, "EngagementTable", {
+      value: engagement.tableName,
+      description: "ENGAGEMENT_TABLE",
     });
     new CfnOutput(this, "CognitoUserPoolId", {
       value: userPool.userPoolId,

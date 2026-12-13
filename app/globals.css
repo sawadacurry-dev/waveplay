@@ -69,3 +69,21 @@ body {
 :focus-visible {
   outline-color: #2ecfe4;
 }
+
+/* 応援ボタンを押したときの「+1」(components/cheer/CheerPanel.tsx) */
+@keyframes cheer-pop {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-\[cheer-pop_0\.6s_ease-out_forwards\] {
+    animation: none;
+    opacity: 0;
+  }
+}

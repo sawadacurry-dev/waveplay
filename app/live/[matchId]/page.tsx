@@ -7,11 +7,21 @@ import { ViewerCount } from "@/components/player/ViewerCount";
 import { ScoreBoard } from "@/components/match/ScoreBoard";
 import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
+import { CheerPanel } from "@/components/cheer/CheerPanel";
 import { ContentRail, RailItem } from "@/components/rail/ContentRail";
 import { MatchTile } from "@/components/rail/MatchTile";
 import { SPORT_BADGE_STYLES } from "@/constants/sports";
 import { SPORT_LABELS } from "@/types/match";
 import { getHomeStats, getLiveMatches, getMatchById } from "@/lib/api/matches";
+import { cookies } from "next/headers";
+import {
+  getCheers,
+  getRemainingCheers,
+  validVisitorId,
+  VIEWER_COOKIE,
+  viewerKey,
+} from "@/lib/api/engagement";
+import { getCurrentUser } from "@/lib/auth/current-user";
 
 interface LivePageProps {
   params: Promise<{ matchId: string }>;
@@ -19,10 +29,17 @@ interface LivePageProps {
 
 export default async function LivePage({ params }: LivePageProps) {
   const { matchId } = await params;
-  const [match, stats, liveMatches] = await Promise.all([
+  // 応援の「あと何回押せるか」を出すために、だれが見ているかを調べる
+  const [user, cookieStore] = await Promise.all([getCurrentUser(), cookies()]);
+  const viewerId = viewerKey(user?.userId, validVisitorId(cookieStore.get(VIEWER_COOKIE)?.value));
+
+  const [match, stats, liveMatches, cheers, cheersLeft] = await Promise.all([
     getMatchById(matchId),
     getHomeStats(),
     getLiveMatches(),
+    // 応援の数が読めなくても、試合のページは出す
+    getCheers(matchId).catch(() => ({ home: 0, away: 0 })),
+    getRemainingCheers(matchId, viewerId).catch(() => undefined),
   ]);
 
   if (!match) {
@@ -87,6 +104,17 @@ export default async function LivePage({ params }: LivePageProps) {
                 <MapPin className="h-4 w-4" />
                 {match.venue.prefecture}・{match.venue.name}
               </span>
+
+              <div className="mt-6 max-w-xl">
+                <CheerPanel
+                  matchId={match.id}
+                  homeName={match.home.name}
+                  awayName={match.away.name}
+                  initialTotals={cheers}
+                  initialRemaining={cheersLeft}
+                  canCheer={match.status === "live" || match.status === "upcoming"}
+                />
+              </div>
             </div>
           </div>
 

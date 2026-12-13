@@ -40,6 +40,7 @@ Next.js のサーバー(いまは自分の PC。手順8のあとは Amplify Host
    │  lib/auth/session.ts … AUTH_DRIVER を見てログインのしかたを決める
    ▼
 DynamoDB の表(WavePlay-Matches…)  ← npm run db:seed で仮データを入れる
+DynamoDB の表(WavePlay-Engagement…) ← 応援の数(lib/api/engagement.ts)
 Cognito(WavePlay の利用者の名簿。ビーチショートとは別)
 ```
 
@@ -119,6 +120,7 @@ npx cdk deploy --profile beach-shorts --outputs-file cdk-outputs.json
 ```
 DB_DRIVER=dynamodb
 MATCHES_TABLE=MatchesTable の値
+ENGAGEMENT_TABLE=EngagementTable の値
 AWS_PROFILE=beach-shorts
 
 AUTH_DRIVER=cognito
@@ -179,7 +181,7 @@ http://localhost:3000/login を開き、「新規登録」を押すと、Cognito
    `infra/cdk-outputs.json` の値に置き換えて、1行で実行します
 
 ```powershell
-aws amplify update-app --app-id <アプリID> --profile beach-shorts --compute-role-arn <WebServerRoleArn> --environment-variables "DB_DRIVER=dynamodb,MATCHES_TABLE=<MatchesTable>,AUTH_DRIVER=cognito,COGNITO_USER_POOL_ID=<CognitoUserPoolId>,COGNITO_CLIENT_ID=<CognitoClientId>,COGNITO_DOMAIN=<CognitoDomain>,APP_URL=https://main.<アプリID>.amplifyapp.com"
+aws amplify update-app --app-id <アプリID> --profile beach-shorts --compute-role-arn <WebServerRoleArn> --environment-variables "DB_DRIVER=dynamodb,MATCHES_TABLE=<MatchesTable>,AUTH_DRIVER=cognito,COGNITO_USER_POOL_ID=<CognitoUserPoolId>,COGNITO_CLIENT_ID=<CognitoClientId>,COGNITO_DOMAIN=<CognitoDomain>,APP_URL=https://main.<アプリID>.amplifyapp.com,ENGAGEMENT_TABLE=<EngagementTable>"
 ```
 
    - `AWS_` で始まる名前(`AWS_PROFILE`・`AWS_REGION`)は Amplify では使えないので入れません
@@ -275,9 +277,10 @@ aws cognito-idp admin-add-user-to-group --user-pool-id <CognitoUserPoolId> --use
 
 - 試合を配信するときは、その試合の「状態」を**ライブ中**、「配信するコート」を OBS で配信しているコートにして保存
 - 終わったら「状態」を**終了**、「配信するコート」を**配信しない**にして保存(次の試合にコートを空ける)
-- 同じコートを2つの試合に選ばない(同じ映像とコメントが両方に出る)
+- 同じコートで2つの試合を同時に「ライブ中」にはできない(保存しようとすると止まる)
 - 「試合を作る」で作った試合は「配信予定」から始まる
-- 試合を消す機能はまだない(必要なら AWS コンソールの DynamoDB から消す)
+- 「試合の情報を直す・消す」を開くと、種目・日時・大会名・チーム名・会場を直せる。試合を消すこともできる
+  (ライブ中は消せない。消したら戻せない)
 
 > ⚠️ `npm run db:seed` をもう一度実行すると、仮データの試合(match-001 など)は管理画面で直した内容が元に戻ります。
 > 管理画面で作った試合は残ります。
@@ -321,8 +324,20 @@ aws ivschat list-rooms --region ap-northeast-1 --profile beach-shorts
 
 Amplify のアプリは CDK の外で作るので、AWS コンソールの Amplify から削除します。
 
+## 11. 応援ボタン
+
+試合のページに、2チームそれぞれの「応援する」ボタンがあります。だれでも(ログインしなくても)押せます。
+
+- 応援できるのは「ライブ中」と「配信予定」の試合だけ。「終了」した試合は数を見るだけ
+- 1人・1試合あたり100回まで。ログインしている人はその人、していない人はブラウザのクッキー(`wp_vid`)で数える
+  (クッキーを消せばまた押せるので、「だいたいの目安」として扱う)
+- 数は DynamoDB の Engagement の表に入る(試合の表とは別)。1人ぶんの回数の行は30日で自動で消える
+- 💰 押された数は約1.2秒ごとにまとめて送り、合計は10秒ごとに見に行く。100万回押されても数ドル
+- 応援の数はお金やポイントと交換しない(勝敗予想を作るときも、お金を払う・景品を渡す仕組みは付けない)
+
 ## これから(まだやっていない)
 
 - 契約プランをサーバーの DB に置く(いまはブラウザの localStorage。決済(Stripe)と一緒に)
-- IVS の続き:録画(アーカイブ)、有料会員だけが見られる設定、コメントのニックネーム
-- 管理画面の続き:試合を消す、試合の名前や日時を直す、視聴者数を本物にする
+- IVS の続き:録画(アーカイブ)、有料会員だけが見られる設定
+- 勝敗予想(ログインした人が試合前に1回だけ選ぶ。お金も景品もなし。的中数だけ)
+- 管理画面の続き:視聴者数を本物にする
