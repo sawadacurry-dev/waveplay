@@ -12,8 +12,18 @@ export function ArchiveCard({ match }: { match: Match }) {
     <Link href={`/archive/${match.id}`}>
       <Card className="group overflow-hidden transition hover:border-sky-500/40 hover:bg-slate-900">
         <div className="relative flex aspect-video items-end justify-end bg-gradient-to-br from-slate-700 to-slate-900 p-3">
+          {match.thumbnailUrl && (
+            // 録画のサムネイル(CloudFront)。小さい画像なので next/image の最適化は使わない
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={match.thumbnailUrl}
+              alt=""
+              loading="lazy"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
           {match.archiveDurationLabel && (
-            <span className="flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-slate-200">
+            <span className="relative flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-slate-200">
               <Clock className="h-3 w-3" />
               {match.archiveDurationLabel}
             </span>

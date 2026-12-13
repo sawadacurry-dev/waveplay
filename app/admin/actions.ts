@@ -9,7 +9,9 @@
 import { randomUUID } from "node:crypto";
 import { refresh } from "next/cache";
 import { getAdminUser } from "@/lib/auth/current-user";
+import { durationLabel, getRecording } from "@/lib/api/recordings";
 import {
+  archiveScheduleMatch,
   canWrite,
   createScheduleMatch,
   deleteScheduleMatch,
@@ -269,4 +271,43 @@ export async function deleteMatchAction(
   }
   refresh();
   return { ok: true, message: "消しました。" };
+}
+
+/** 録画を付けて、試合をアーカイブに出す(「今日の試合」から外れ、アーカイブ一覧に並ぶ) */
+export async function archiveMatchAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  const prefix = text(formData, "recording", 300);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+  if (!prefix) return { ok: false, message: "録画を選んでください。" };
+
+  // 画面から送られた場所は信用せず、S3 に本当にある・録画が終わっているかを確かめる
+  let recording;
+  try {
+    recording = await getRecording(prefix);
+  } catch (err) {
+    console.error("[admin] 録画を読めませんでした", err);
+    return { ok: false, message: "録画を読めませんでした。時間をおいて、もう一度試してください。" };
+  }
+  if (!recording) return { ok: false, message: "その録画が見つかりませんでした。" };
+  if (!recording.endedAt) {
+    return { ok: false, message: "まだ録画中です。配信ソフトで配信を終えてから、1分ほど待ってください。" };
+  }
+
+  try {
+    await archiveScheduleMatch(id, {
+      archiveUrl: recording.playbackUrl,
+      archiveDurationLabel: recording.durationMs ? durationLabel(recording.durationMs) : undefined,
+      thumbnailUrl: recording.thumbnailUrl,
+    });
+  } catch (err) {
+    return failed(err);
+  }
+  refresh();
+  return { ok: true, message: "アーカイブに出しました。" };
 }

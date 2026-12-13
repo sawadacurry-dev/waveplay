@@ -197,3 +197,40 @@ export async function deleteScheduleMatch(id: string): Promise<void> {
     }),
   );
 }
+
+/**
+ * 「今日の試合」をアーカイブに移す(録画を付ける)。
+ * 配信のコート・再生URL・コメントのルームは外す。ライブ中の試合は移さない
+ */
+export async function archiveScheduleMatch(
+  id: string,
+  archive: { archiveUrl: string; archiveDurationLabel?: string; thumbnailUrl?: string },
+): Promise<void> {
+  const values: Record<string, unknown> = {
+    ":archive": "archive",
+    ":archived": "archived",
+    ":schedule": "schedule",
+    ":live": "live",
+    ":url": archive.archiveUrl,
+    ":views": 0,
+  };
+  const sets = ["#collection = :archive", "#status = :archived", "archiveUrl = :url", "archiveViews = :views"];
+  if (archive.archiveDurationLabel) {
+    values[":dur"] = archive.archiveDurationLabel;
+    sets.push("archiveDurationLabel = :dur");
+  }
+  if (archive.thumbnailUrl) {
+    values[":thumb"] = archive.thumbnailUrl;
+    sets.push("thumbnailUrl = :thumb");
+  }
+  await getClient().send(
+    new UpdateCommand({
+      TableName: requireTableName(),
+      Key: { id },
+      UpdateExpression: `SET ${sets.join(", ")} REMOVE court, playbackUrl, chatRoomArn`,
+      ConditionExpression: "attribute_exists(id) AND #collection = :schedule AND #status <> :live",
+      ExpressionAttributeNames: { "#collection": "collection", "#status": "status" },
+      ExpressionAttributeValues: values,
+    }),
+  );
+}

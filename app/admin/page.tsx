@@ -7,6 +7,39 @@ import { MatchEditForm } from "@/components/admin/MatchEditForm";
 import { CreateMatchForm } from "@/components/admin/CreateMatchForm";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { canWrite, loadMatches } from "@/lib/api/store";
+import { listRecordings, recordingsEnabled } from "@/lib/api/recordings";
+import type { RecordingOption } from "@/components/admin/MatchEditForm";
+
+const timeFormat = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** コートごとの新しい録画を、選ぶ欄に出す形にする(管理者のときだけ読む) */
+async function loadRecordingOptions(
+  courts: { court: number; playbackUrl: string }[],
+): Promise<RecordingOption[] | undefined> {
+  if (!recordingsEnabled()) return undefined;
+  try {
+    const perCourt = await Promise.all(
+      courts.map(async (c) => (await listRecordings(c.playbackUrl)).map((r) => ({ court: c.court, r }))),
+    );
+    return perCourt.flat().map(({ court, r }) => ({
+      prefix: r.prefix,
+      court,
+      label: `コート${court}・${timeFormat.format(new Date(r.startedAt))}〜${
+        r.endedAt ? (r.durationMs ? `(${Math.max(1, Math.round(r.durationMs / 60_000))}分)` : "") : "(録画中)"
+      }`,
+      ended: !!r.endedAt,
+    }));
+  } catch (err) {
+    console.error("[admin] 録画の一覧を読めませんでした", err);
+    return undefined;
+  }
+}
 
 export const metadata: Metadata = {
   title: "管理画面 | WAVEPLAY",
@@ -19,6 +52,7 @@ export const metadata: Metadata = {
  */
 export default async function AdminPage() {
   const [user, { schedule, courts }] = await Promise.all([getCurrentUser(), loadMatches()]);
+  const recordings = user?.isAdmin ? await loadRecordingOptions(courts) : undefined;
   const live = schedule.filter((m) => m.status === "live");
   const liveCount = live.length;
   // 同じコートでライブ中のほかの試合(前の版で保存されたものなど)を見つけて、注意を出す
@@ -85,6 +119,7 @@ export default async function AdminPage() {
                     match={m}
                     courts={courts.map((c) => c.court)}
                     courtConflict={m.status === "live" ? conflictFor(m.id, m.court) : undefined}
+                    recordings={recordings}
                   />
                 ))}
               </section>

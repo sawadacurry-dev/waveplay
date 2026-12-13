@@ -41,6 +41,7 @@ Next.js のサーバー(いまは自分の PC。手順8のあとは Amplify Host
    ▼
 DynamoDB の表(WavePlay-Matches…)  ← npm run db:seed で仮データを入れる
 DynamoDB の表(WavePlay-Engagement…) ← 応援の数と勝敗予想(lib/api/engagement.ts)
+S3(録画)+ CloudFront          ← IVS が自動で録画を置く。アーカイブの再生(lib/api/recordings.ts)
 Cognito(WavePlay の利用者の名簿。ビーチショートとは別)
 ```
 
@@ -121,6 +122,8 @@ npx cdk deploy --profile beach-shorts --outputs-file cdk-outputs.json
 DB_DRIVER=dynamodb
 MATCHES_TABLE=MatchesTable の値
 ENGAGEMENT_TABLE=EngagementTable の値
+RECORDINGS_BUCKET=RecordingsBucket の値
+RECORDINGS_CDN=RecordingsCdnDomain の値
 AWS_PROFILE=beach-shorts
 
 AUTH_DRIVER=cognito
@@ -181,7 +184,7 @@ http://localhost:3000/login を開き、「新規登録」を押すと、Cognito
    `infra/cdk-outputs.json` の値に置き換えて、1行で実行します
 
 ```powershell
-aws amplify update-app --app-id <アプリID> --profile beach-shorts --compute-role-arn <WebServerRoleArn> --environment-variables "DB_DRIVER=dynamodb,MATCHES_TABLE=<MatchesTable>,AUTH_DRIVER=cognito,COGNITO_USER_POOL_ID=<CognitoUserPoolId>,COGNITO_CLIENT_ID=<CognitoClientId>,COGNITO_DOMAIN=<CognitoDomain>,APP_URL=https://main.<アプリID>.amplifyapp.com,ENGAGEMENT_TABLE=<EngagementTable>"
+aws amplify update-app --app-id <アプリID> --profile beach-shorts --compute-role-arn <WebServerRoleArn> --environment-variables "DB_DRIVER=dynamodb,MATCHES_TABLE=<MatchesTable>,AUTH_DRIVER=cognito,COGNITO_USER_POOL_ID=<CognitoUserPoolId>,COGNITO_CLIENT_ID=<CognitoClientId>,COGNITO_DOMAIN=<CognitoDomain>,APP_URL=https://main.<アプリID>.amplifyapp.com,ENGAGEMENT_TABLE=<EngagementTable>,RECORDINGS_BUCKET=<RecordingsBucket>,RECORDINGS_CDN=<RecordingsCdnDomain>"
 ```
 
    - `AWS_` で始まる名前(`AWS_PROFILE`・`AWS_REGION`)は Amplify では使えないので入れません
@@ -348,8 +351,24 @@ Amplify のアプリは CDK の外で作るので、AWS コンソールの Ampli
   渡す仕組みは付けない**。将来、景品を出したくなったら、その前に法律(景品表示法など)を確かめる
 - 予想は Engagement の表に入る(1回の予想で3行を同時に書く。どれかが書けなければ全部書かない)
 
+## 13. 録画をアーカイブに出す
+
+配信はすべて自動で録画され、S3 に保存されます(配信ソフトで配信を始めると録画が始まり、終えると止まる)。
+
+1. 試合が終わったら、配信ソフトで「配信終了」を押す(1分ほどで録画が閉じる。60秒以内につなぎ直すと同じ録画の続きになる)
+2. 管理画面でその試合を「終了」にして保存
+3. 「試合の情報を直す・消す」を開き、「録画を付けてアーカイブに出す」で録画を選んで「アーカイブに出す」
+   (その試合のコートの録画が上に並ぶ。録画中のものは選べない)
+4. 試合は「今日の試合」から外れ、アーカイブ一覧に並ぶ。アーカイブのページで、好きな場所から再生できる
+
+- 💰 録画は IVS の料金はかからず、S3 に置いた量だけかかる(480p で1時間 約0.7GB、1GB で月 約4円)。
+  **90日たった録画は自動で消える**(infra/cdk.json の `recordingRetentionDays` で変える)
+- 💰 再生は CloudFront から配る。月1TB までは無料枠(480p の録画を1,000時間くらい見られる量)
+- 録画は stack を消しても残る(Sandbox の片付け aws-nuke で消える)。録画の設定(IVS)は stack と一緒に消える
+- いまは録画をだれでも見られる。有料会員だけに見せるのは、決済(Stripe)と一緒に作る
+
 ## これから(まだやっていない)
 
 - 契約プランをサーバーの DB に置く(いまはブラウザの localStorage。決済(Stripe)と一緒に)
-- IVS の続き:録画(アーカイブ)、有料会員だけが見られる設定
+- IVS の続き:有料会員だけが見られる設定(ライブ・録画とも)
 - 管理画面の続き:視聴者数を本物にする

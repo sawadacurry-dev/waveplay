@@ -3,6 +3,7 @@ import { MapPin, Eye, Clock } from "lucide-react";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { SportBadge } from "@/components/ui/Badge";
+import { ArchivePlayer } from "@/components/player/ArchivePlayer";
 import { SPORT_BADGE_STYLES } from "@/constants/sports";
 import { SPORT_LABELS } from "@/types/match";
 import { formatViewerCount } from "@/lib/utils";
@@ -29,13 +30,14 @@ export default async function ArchiveVideoPage({ params }: ArchivePageProps) {
 
       <main className="flex-1">
         <div className="mx-auto max-w-6xl px-6 py-8">
-          {/*
-            MVPではアーカイブの実再生は対象外(Phase2)。
-            ここでは同じIVSPlayerコンポーネントを使い回せる設計であることだけ示す。
-          */}
-          <div className="flex aspect-video items-center justify-center rounded-xl bg-slate-900 text-sm text-slate-500">
-            アーカイブ再生はPhase2で対応予定です
-          </div>
+          {/* 録画(管理画面でアーカイブに出したもの)は CloudFront から再生する */}
+          {match.archiveUrl ? (
+            <ArchivePlayer url={match.archiveUrl} />
+          ) : (
+            <div className="flex aspect-video items-center justify-center rounded-xl bg-slate-900 text-sm text-slate-500">
+              この試合の録画はまだありません
+            </div>
+          )}
 
           <div className="mt-6 space-y-3">
             <SportBadge

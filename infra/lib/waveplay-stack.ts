@@ -3,6 +3,7 @@
 //   DynamoDB(試合データ)
 //   Cognito(ログイン。ビーチショートとは別の利用者の名簿)
 //   コートごとの IVS チャンネル(ライブ配信)・IVS Chat のルーム(ライブコメント)
+//   録画(IVS が S3 に自動で保存し、CloudFront で配る。アーカイブの動画)
 //   IAM ロール(Amplify で動く Web サーバーが DynamoDB を読む・コメント用の通行証を出す許可)
 //
 // ⚠️ IVS・IVS Chat は Sandbox の片付け(aws-nuke)で消えないので、使い終わったら
@@ -13,11 +14,14 @@
 // 予算アラートは、同じアカウントのビーチショートのもの(アカウント全体の金額を見る)で兼ねる。
 
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
+import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as ivs from "aws-cdk-lib/aws-ivs";
 import * as ivschat from "aws-cdk-lib/aws-ivschat";
+import * as s3 from "aws-cdk-lib/aws-s3";
 import type { Construct } from "constructs";
 
 export class WavePlayStack extends Stack {
@@ -121,6 +125,46 @@ export class WavePlayStack extends Stack {
       useCognitoProvidedValues: true,
     });
 
+    // ---- 録画:IVS が配信を S3 に自動で保存する(アーカイブの動画) ----
+    // 配信を始めると録画が始まり、終わると S3 に HLS(動画を細かく分けたファイル)で残る。
+    // 管理画面で、その録画を試合に付けてアーカイブに出す(app/admin/actions.ts)
+    const recordingRetentionDays = Number(this.node.tryGetContext("recordingRetentionDays") ?? 90);
+    const recordings = new s3.Bucket(this, "Recordings", {
+      // 外から直接は見られない。CloudFront を通したときだけ読める
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      // 💰 録画は日数が過ぎたら自動で消す(480p で1時間 約0.7GB。cdk.json の recordingRetentionDays で変える)
+      lifecycleRules: [{ expiration: Duration.days(recordingRetentionDays) }],
+      // stack を消しても録画は残す(Sandbox の片付け aws-nuke で消える)
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // 録画の設定。IVS のものなので aws-nuke で消えない → stack と一緒に消す
+    const recordingConfig = new ivs.CfnRecordingConfiguration(this, "RecordingConfig", {
+      name: "waveplay-recording",
+      destinationConfiguration: { s3: { bucketName: recordings.bucketName } },
+      // OBS が一瞬切れてつなぎ直しても、60秒以内なら1本の録画にまとめる
+      recordingReconnectWindowSeconds: 60,
+      // アーカイブ一覧のサムネイル用に、1分ごとに画像を残す
+      thumbnailConfiguration: { recordingMode: "INTERVAL", targetIntervalSeconds: 60 },
+    });
+    recordingConfig.applyRemovalPolicy(RemovalPolicy.DESTROY);
+
+    // 録画を配る CDN。💰 月1TB までは無料枠。日本を含む地域だけ(PRICE_CLASS_200)
+    const recordingsCdn = new cloudfront.Distribution(this, "RecordingsCdn", {
+      comment: "WavePlay recordings",
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(recordings),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        // サイト(別のアドレス)のプレイヤーから読めるようにする
+        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.CORS_ALLOW_ALL_ORIGINS,
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
+      },
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+    });
+
     // ---- IVS:コートごとの配信(チャンネル + ストリームキー + コメントのルーム) ----
     // 大会ではコートごとにカメラを置くので、「コート」を配信の単位にする。
     // 試合のデータ(DynamoDB)に、どのコートの配信かを書いておく(scripts/seed-db.mts)。
@@ -142,6 +186,7 @@ export class WavePlayStack extends Stack {
         type: "BASIC",
         latencyMode: "LOW",
         authorized: false, // いまは誰でも見られる(有料会員だけに見せるのは後で)
+        recordingConfigurationArn: recordingConfig.attrArn, // 配信をすべて録画する
       });
       channel.applyRemovalPolicy(RemovalPolicy.DESTROY);
       // 配信ソフトに入れる「ストリームキー」(配信用の合言葉)。CloudFormation では自動でできないので作る。
@@ -174,6 +219,8 @@ export class WavePlayStack extends Stack {
     // 応援:合計を読む・数を足す(消すことはしない)
     // 勝敗予想:1人1回の予想を書く(PutItem)・その人の予想の一覧を読む(Query)
     engagement.grant(webRole, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:Query");
+    // 録画:管理画面で録画の一覧を出すために、一覧と「録画が終わった」ファイルを読む(書かない・消さない)
+    recordings.grantRead(webRole);
     // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
     // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
     webRole.addToPolicy(
@@ -224,6 +271,14 @@ export class WavePlayStack extends Stack {
         })),
       ),
       description: "コートごとの配信とコメントのルーム",
+    });
+    new CfnOutput(this, "RecordingsBucket", {
+      value: recordings.bucketName,
+      description: "RECORDINGS_BUCKET",
+    });
+    new CfnOutput(this, "RecordingsCdnDomain", {
+      value: recordingsCdn.distributionDomainName,
+      description: "RECORDINGS_CDN",
     });
     new CfnOutput(this, "WebServerRoleArn", {
       value: webRole.roleArn,

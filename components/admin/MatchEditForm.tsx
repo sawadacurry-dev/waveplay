@@ -1,8 +1,9 @@
 "use client";
 
 import { useActionState } from "react";
-import { AlertTriangle, Radio, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, Archive, Radio, Save, Trash2 } from "lucide-react";
 import {
+  archiveMatchAction,
   deleteMatchAction,
   updateMatchAction,
   updateMatchDetailsAction,
@@ -28,6 +29,14 @@ function formatStart(iso: string): string {
   });
 }
 
+/** 管理画面の「録画を選ぶ」欄の1行 */
+export interface RecordingOption {
+  prefix: string;
+  court: number;
+  label: string;
+  ended: boolean;
+}
+
 function ActionMessage({ state }: { state: AdminActionState }) {
   if (!state) return null;
   return (
@@ -45,11 +54,14 @@ export function MatchEditForm({
   match,
   courts,
   courtConflict,
+  recordings,
 }: {
   match: Match;
   courts: number[];
   /** 同じコートでライブ中のほかの試合(あれば注意を出す) */
   courtConflict?: string;
+  /** 新しい録画(録画の設定がないときは undefined) */
+  recordings?: RecordingOption[];
 }) {
   const [state, formAction, pending] = useActionState<AdminActionState, FormData>(
     updateMatchAction,
@@ -63,7 +75,17 @@ export function MatchEditForm({
     deleteMatchAction,
     null
   );
+  const [archiveState, archiveAction, archivePending] = useActionState<
+    AdminActionState,
+    FormData
+  >(archiveMatchAction, null);
   const isLive = match.status === "live";
+  // その試合のコートの録画を先に並べる
+  const recordingChoices = recordings
+    ? [...recordings].sort(
+        (a, b) => Number(b.court === match.court) - Number(a.court === match.court),
+      )
+    : undefined;
   const idBase = `m-${match.id}`;
 
   return (
@@ -216,6 +238,49 @@ export function MatchEditForm({
             </Button>
           </div>
         </form>
+
+        {recordingChoices && (
+          <form
+            action={archiveAction}
+            className="mt-4 space-y-2 border-t border-white/5 pt-3"
+          >
+            <input type="hidden" name="id" value={match.id} />
+            <label htmlFor={`${idBase}-recording`} className={labelClass}>
+              録画を付けてアーカイブに出す(「今日の試合」から外れて、アーカイブ一覧に並びます)
+            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <select
+                id={`${idBase}-recording`}
+                name="recording"
+                required
+                disabled={isLive}
+                defaultValue=""
+                className={cn(inputClass, "w-auto min-w-64 flex-1")}
+              >
+                <option value="" disabled>
+                  {recordingChoices.length ? "録画を選ぶ" : "まだ録画がありません"}
+                </option>
+                {recordingChoices.map((r) => (
+                  <option key={r.prefix} value={r.prefix} disabled={!r.ended}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={archivePending || isLive || recordingChoices.length === 0}
+                icon={<Archive className="h-4 w-4" />}
+              >
+                {archivePending ? "出しています…" : "アーカイブに出す"}
+              </Button>
+            </div>
+            {isLive && (
+              <p className="text-xs text-slate-400">ライブ中は出せません。先に「終了」にして保存してください。</p>
+            )}
+            <ActionMessage state={archiveState} />
+          </form>
+        )}
 
         <form
           action={deleteAction}
