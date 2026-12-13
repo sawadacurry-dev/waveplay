@@ -19,7 +19,14 @@ export const metadata: Metadata = {
  */
 export default async function AdminPage() {
   const [user, { schedule, courts }] = await Promise.all([getCurrentUser(), loadMatches()]);
-  const liveCount = schedule.filter((m) => m.status === "live").length;
+  const live = schedule.filter((m) => m.status === "live");
+  const liveCount = live.length;
+  // 同じコートでライブ中のほかの試合(前の版で保存されたものなど)を見つけて、注意を出す
+  const conflictFor = (id: string, court?: number) => {
+    if (!court) return undefined;
+    const other = live.find((m) => m.id !== id && m.court === court);
+    return other ? `${other.home.name} vs ${other.away.name}` : undefined;
+  };
 
   return (
     <>
@@ -68,11 +75,16 @@ export default async function AdminPage() {
                   <h2 className="text-lg font-semibold text-slate-100">今日の試合</h2>
                   <p className="text-sm text-slate-400">
                     「ライブ中」にして配信するコートを選ぶと、その試合のページでコートの映像とコメントが出ます。
-                    同じコートを2つの試合に選ばないでください(同じ映像とコメントが出ます)。
+                    同じコートで2つの試合を同時に「ライブ中」にはできません。
                   </p>
                 </div>
                 {schedule.map((m) => (
-                  <MatchEditForm key={m.id} match={m} courts={courts.map((c) => c.court)} />
+                  <MatchEditForm
+                    key={m.id}
+                    match={m}
+                    courts={courts.map((c) => c.court)}
+                    courtConflict={m.status === "live" ? conflictFor(m.id, m.court) : undefined}
+                  />
                 ))}
               </section>
 

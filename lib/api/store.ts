@@ -13,6 +13,7 @@ import { cache } from "react";
 import { connection } from "next/server";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  DeleteCommand,
   DynamoDBDocumentClient,
   PutCommand,
   ScanCommand,
@@ -177,6 +178,22 @@ export async function updateScheduleMatch(
       ConditionExpression: "attribute_exists(id) AND #collection = :schedule",
       ExpressionAttributeNames: names,
       ExpressionAttributeValues: values,
+    }),
+  );
+}
+
+/**
+ * 「今日の試合」を1つ消す。ライブ中の試合・アーカイブの行・コートの行は消さない
+ * (ConditionalCheckFailedException で失敗する)。消したら戻せない
+ */
+export async function deleteScheduleMatch(id: string): Promise<void> {
+  await getClient().send(
+    new DeleteCommand({
+      TableName: requireTableName(),
+      Key: { id },
+      ConditionExpression: "attribute_exists(id) AND #collection = :schedule AND #status <> :live",
+      ExpressionAttributeNames: { "#collection": "collection", "#status": "status" },
+      ExpressionAttributeValues: { ":schedule": "schedule", ":live": "live" },
     }),
   );
 }

@@ -1,18 +1,22 @@
 "use client";
 
 import { useActionState } from "react";
-import { Radio, Save } from "lucide-react";
-import { updateMatchAction, type AdminActionState } from "@/app/admin/actions";
+import { AlertTriangle, Radio, Save, Trash2 } from "lucide-react";
+import {
+  deleteMatchAction,
+  updateMatchAction,
+  updateMatchDetailsAction,
+  type AdminActionState,
+} from "@/app/admin/actions";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SPORT_LABELS, type Match } from "@/types/match";
 import { cn } from "@/lib/utils";
+import { MatchDetailsFields } from "./MatchDetailsFields";
+import { inputClass, labelClass } from "./styles";
 
 const STATUS_LABELS = { upcoming: "配信予定", live: "ライブ中", archived: "終了" } as const;
 
-export const inputClass =
-  "w-full rounded-lg border border-white/10 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus-visible:border-sky-500/50";
-export const labelClass = "mb-1 block text-xs font-semibold text-slate-400";
 
 function formatStart(iso: string): string {
   return new Date(iso).toLocaleString("ja-JP", {
@@ -24,12 +28,42 @@ function formatStart(iso: string): string {
   });
 }
 
-/** 1試合ぶんの編集フォーム:状態・配信するコート・スコア */
-export function MatchEditForm({ match, courts }: { match: Match; courts: number[] }) {
+function ActionMessage({ state }: { state: AdminActionState }) {
+  if (!state) return null;
+  return (
+    <p aria-live="polite" className={cn("text-sm", state.ok ? "text-emerald-400" : "text-red-400")}>
+      {state.message}
+    </p>
+  );
+}
+
+/**
+ * 1試合ぶんの編集フォーム:状態・配信するコート・スコア。
+ * その下に、開くと出る「試合の情報を直す」と「この試合を消す」
+ */
+export function MatchEditForm({
+  match,
+  courts,
+  courtConflict,
+}: {
+  match: Match;
+  courts: number[];
+  /** 同じコートでライブ中のほかの試合(あれば注意を出す) */
+  courtConflict?: string;
+}) {
   const [state, formAction, pending] = useActionState<AdminActionState, FormData>(
     updateMatchAction,
     null
   );
+  const [detailsState, detailsAction, detailsPending] = useActionState<
+    AdminActionState,
+    FormData
+  >(updateMatchDetailsAction, null);
+  const [deleteState, deleteAction, deletePending] = useActionState<AdminActionState, FormData>(
+    deleteMatchAction,
+    null
+  );
+  const isLive = match.status === "live";
   const idBase = `m-${match.id}`;
 
   return (
@@ -54,6 +88,13 @@ export function MatchEditForm({ match, courts }: { match: Match; courts: number[
             </span>
           )}
         </div>
+
+        {courtConflict && (
+          <p className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            コート{match.court}は「{courtConflict}」もライブ中です。どちらかを直してください。
+          </p>
+        )}
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div>
@@ -133,19 +174,62 @@ export function MatchEditForm({ match, courts }: { match: Match; courts: number[
         </div>
 
         <div className="flex items-center justify-end gap-3">
-          {state && (
-            <p
-              aria-live="polite"
-              className={cn("text-sm", state.ok ? "text-emerald-400" : "text-red-400")}
-            >
-              {state.message}
-            </p>
-          )}
+          <ActionMessage state={state} />
           <Button type="submit" disabled={pending} icon={<Save className="h-4 w-4" />}>
             {pending ? "保存中…" : "保存"}
           </Button>
         </div>
       </form>
+
+      <details className="mt-3 border-t border-white/5 pt-3">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-slate-100">
+          試合の情報を直す・消す
+        </summary>
+
+        <form action={detailsAction} className="mt-3 space-y-3">
+          <input type="hidden" name="id" value={match.id} />
+          <MatchDetailsFields idPrefix={`${idBase}-d`} match={match} />
+          <div className="flex items-center justify-end gap-3">
+            <ActionMessage state={detailsState} />
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={detailsPending}
+              icon={<Save className="h-4 w-4" />}
+            >
+              {detailsPending ? "保存中…" : "情報を保存"}
+            </Button>
+          </div>
+        </form>
+
+        <form
+          action={deleteAction}
+          onSubmit={(e) => {
+            const name = `${match.home.name} vs ${match.away.name}`;
+            if (!window.confirm(`「${name}」を消します。消したら戻せません。よろしいですか？`)) {
+              e.preventDefault();
+            }
+          }}
+          className="mt-4 flex flex-wrap items-center justify-end gap-3 border-t border-white/5 pt-3"
+        >
+          <input type="hidden" name="id" value={match.id} />
+          {isLive && (
+            <p className="text-xs text-slate-400">
+              ライブ中は消せません。先に状態を「終了」か「配信予定」にして保存してください。
+            </p>
+          )}
+          <ActionMessage state={deleteState} />
+          <Button
+            type="submit"
+            variant="ghost"
+            disabled={deletePending || isLive}
+            icon={<Trash2 className="h-4 w-4" />}
+            className="text-red-400 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {deletePending ? "消しています…" : "この試合を消す"}
+          </Button>
+        </form>
+      </details>
     </Card>
   );
 }

@@ -153,10 +153,10 @@ export class WavePlayStack extends Stack {
       assumedBy: new iam.ServicePrincipal("amplify.amazonaws.com"),
       description: "WavePlay web server: read matches from DynamoDB",
     });
-    // 画面は読む。管理画面(管理者だけ)から試合を作る・直すために、書き込みも許可する。
-    // 消すこと(DeleteItem)はまだ画面にないので許可しない
+    // 画面は読む。管理画面(管理者だけ)から試合を作る・直す・消すために、書き込みも許可する。
+    // (消せるのは「今日の試合」の行だけ、という条件はアプリ側の ConditionExpression で付ける)
     matches.grantReadData(webRole);
-    matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem");
+    matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
     // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
     webRole.addToPolicy(

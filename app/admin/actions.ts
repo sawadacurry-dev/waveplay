@@ -12,6 +12,7 @@ import { getAdminUser } from "@/lib/auth/current-user";
 import {
   canWrite,
   createScheduleMatch,
+  deleteScheduleMatch,
   loadMatches,
   updateScheduleMatch,
 } from "@/lib/api/store";
@@ -51,7 +52,10 @@ async function guard(): Promise<string | null> {
 function failed(err: unknown): AdminActionState {
   const name = (err as { name?: string })?.name;
   if (name === "ConditionalCheckFailedException") {
-    return { ok: false, message: "その試合が見つかりませんでした(消されたか、アーカイブの行です)。" };
+    return {
+      ok: false,
+      message: "その試合が見つからないか、いまはできません(消されたか、ライブ中の試合です)。",
+    };
   }
   console.error("[admin] 保存に失敗しました", err);
   return { ok: false, message: "保存に失敗しました。時間をおいて、もう一度試してください。" };
@@ -90,9 +94,21 @@ export async function updateMatchAction(
   if (courtText === "") {
     remove.push("court", "playbackUrl", "chatRoomArn");
   } else {
-    const { courts } = await loadMatches();
+    const { courts, schedule } = await loadMatches();
     const court = courts.find((c) => c.court === Number(courtText));
     if (!court) return { ok: false, message: `コート${courtText} がありません。` };
+    // 同じコートで2つの試合をライブにすると、両方に同じ映像とコメントが出てしまう
+    if (status === "live") {
+      const other = schedule.find(
+        (m) => m.id !== id && m.status === "live" && m.court === court.court,
+      );
+      if (other) {
+        return {
+          ok: false,
+          message: `コート${court.court}は「${other.home.name} vs ${other.away.name}」がライブ中です。先にそちらを「終了」にするか、別のコートを選んでください。`,
+        };
+      }
+    }
     Object.assign(set, {
       court: court.court,
       playbackUrl: court.playbackUrl,
@@ -115,14 +131,13 @@ export async function updateMatchAction(
   return { ok: true, message: "保存しました。" };
 }
 
-/** 新しい試合を作る(「配信予定」で作る) */
-export async function createMatchAction(
-  _prev: AdminActionState,
-  formData: FormData,
-): Promise<AdminActionState> {
-  const denied = await guard();
-  if (denied) return { ok: false, message: denied };
+type MatchDetails = Pick<Match, "sport" | "tournamentName" | "round" | "startTime" | "venue"> & {
+  homeName: string;
+  awayName: string;
+};
 
+/** 試合の情報(種目・大会名・日時・チーム・会場)を取り出して確かめる。だめなら理由の文字 */
+function parseDetails(formData: FormData): MatchDetails | string {
   const sport = text(formData, "sport", 30) as SportCategory | null;
   const tournamentName = text(formData, "tournamentName", 60);
   const round = text(formData, "round", 40);
@@ -132,28 +147,50 @@ export async function createMatchAction(
   const prefecture = text(formData, "prefecture", 10);
   const venueName = text(formData, "venue", 40);
 
-  if (!sport || !(sport in SPORT_LABELS)) return { ok: false, message: "種目を選んでください。" };
-  if (!tournamentName) return { ok: false, message: "大会名を入れてください(60文字まで)。" };
-  if (round === null) return { ok: false, message: "ラウンドは40文字までです。" };
-  if (!homeName || !awayName) return { ok: false, message: "対戦する2チームの名前を入れてください(40文字まで)。" };
-  if (!prefecture || !venueName) return { ok: false, message: "都道府県と会場を入れてください。" };
+  if (!sport || !(sport in SPORT_LABELS)) return "種目を選んでください。";
+  if (!tournamentName) return "大会名を入れてください(60文字まで)。";
+  if (round === null) return "ラウンドは40文字までです。";
+  if (!homeName || !awayName) return "対戦する2チームの名前を入れてください(40文字まで)。";
+  if (!prefecture || !venueName) return "都道府県と会場を入れてください。";
   // <input type="datetime-local"> の値(日本時間として扱う)
   if (!startLocal || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(startLocal)) {
-    return { ok: false, message: "開始日時を入れてください。" };
+    return "開始日時を入れてください。";
   }
   const startTime = `${startLocal}:00+09:00`;
-  if (Number.isNaN(Date.parse(startTime))) return { ok: false, message: "開始日時が正しくありません。" };
+  if (Number.isNaN(Date.parse(startTime))) return "開始日時が正しくありません。";
+
+  return {
+    sport,
+    tournamentName,
+    round: round || undefined,
+    startTime,
+    homeName,
+    awayName,
+    venue: { prefecture, name: venueName },
+  };
+}
+
+/** 新しい試合を作る(「配信予定」で作る) */
+export async function createMatchAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const d = parseDetails(formData);
+  if (typeof d === "string") return { ok: false, message: d };
 
   const match: Match = {
     id: `m-${randomUUID().slice(0, 8)}`,
-    sport,
-    tournamentName,
-    ...(round ? { round } : {}),
+    sport: d.sport,
+    tournamentName: d.tournamentName,
+    ...(d.round ? { round: d.round } : {}),
     status: "upcoming",
-    startTime,
-    home: { id: `c-${randomUUID().slice(0, 8)}`, name: homeName },
-    away: { id: `c-${randomUUID().slice(0, 8)}`, name: awayName },
-    venue: { prefecture, name: venueName },
+    startTime: d.startTime,
+    home: { id: `c-${randomUUID().slice(0, 8)}`, name: d.homeName },
+    away: { id: `c-${randomUUID().slice(0, 8)}`, name: d.awayName },
+    venue: d.venue,
   };
 
   try {
@@ -162,5 +199,63 @@ export async function createMatchAction(
     return failed(err);
   }
   refresh();
-  return { ok: true, message: `「${homeName} vs ${awayName}」を作りました。` };
+  return { ok: true, message: `「${d.homeName} vs ${d.awayName}」を作りました。` };
+}
+
+/** 試合の情報(種目・大会名・ラウンド・日時・チーム名・会場)を直す */
+export async function updateMatchDetailsAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+  const d = parseDetails(formData);
+  if (typeof d === "string") return { ok: false, message: d };
+
+  // チームの id はそのまま残し、名前だけ変える
+  const { schedule } = await loadMatches();
+  const current = schedule.find((m) => m.id === id);
+  if (!current) return { ok: false, message: "その試合が見つかりませんでした。" };
+
+  const set: Partial<Omit<Match, "id">> = {
+    sport: d.sport,
+    tournamentName: d.tournamentName,
+    startTime: d.startTime,
+    home: { ...current.home, name: d.homeName },
+    away: { ...current.away, name: d.awayName },
+    venue: d.venue,
+    ...(d.round ? { round: d.round } : {}),
+  };
+  const remove: (keyof Omit<Match, "id">)[] = d.round ? [] : ["round"];
+
+  try {
+    await updateScheduleMatch(id, set, remove);
+  } catch (err) {
+    return failed(err);
+  }
+  refresh();
+  return { ok: true, message: "試合の情報を保存しました。" };
+}
+
+/** 試合を消す。ライブ中の試合は消せない(先に「終了」か「配信予定」にする)。戻せない */
+export async function deleteMatchAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+
+  try {
+    await deleteScheduleMatch(id);
+  } catch (err) {
+    return failed(err);
+  }
+  refresh();
+  return { ok: true, message: "消しました。" };
 }
