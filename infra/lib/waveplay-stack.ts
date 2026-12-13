@@ -221,6 +221,13 @@ export class WavePlayStack extends Stack {
     engagement.grant(webRole, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:Query");
     // 録画:管理画面で録画の一覧を出すために、一覧と「録画が終わった」ファイルを読む(書かない・消さない)
     recordings.grantRead(webRole);
+    // 視聴者数:ライブ中のコートの同時視聴数を読む(読むだけ)
+    webRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["ivs:GetStream"],
+        resources: courts.map((c) => c.channel.attrArn),
+      }),
+    );
     // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
     // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
     webRole.addToPolicy(

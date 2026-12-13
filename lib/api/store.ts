@@ -21,6 +21,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import type { Match } from "@/types/match";
 import { MOCK_ARCHIVES, MOCK_MATCHES } from "./mock-data";
+import { getViewerCount } from "./viewers";
 
 export const DB_DRIVER = (process.env.DB_DRIVER ?? "mock") as "mock" | "dynamodb";
 
@@ -106,12 +107,24 @@ export const loadMatches = cache(async (): Promise<MatchCollections> => {
   const byStartTime = (a: Match, b: Match) => a.startTime.localeCompare(b.startTime);
   const matches = items.filter((i): i is MatchItem => i.collection !== "court");
 
-  return {
-    // 今日の試合は開始が早い順
-    schedule: matches
+  // 今日の試合は開始が早い順。視聴者数は DB の値を使わず、ライブ中でコートの配信がある試合だけ IVS から読む
+  // (それ以外は undefined にして「○人が視聴中」を出さない)
+  const schedule = await Promise.all(
+    matches
       .filter((i) => i.collection === "schedule")
       .map(stripCollection)
-      .sort(byStartTime),
+      .sort(byStartTime)
+      .map(async (m) => ({
+        ...m,
+        viewerCount:
+          m.status === "live" && m.court && m.playbackUrl
+            ? await getViewerCount(m.playbackUrl)
+            : undefined,
+      })),
+  );
+
+  return {
+    schedule,
     // アーカイブは新しい順
     archives: matches
       .filter((i) => i.collection === "archive")
