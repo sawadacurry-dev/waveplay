@@ -1,4 +1,4 @@
-// 応援(チームを応援するボタン)の数を読み書きする(サーバー専用)。
+// 応援(チームを応援するボタン)と勝敗予想を読み書きする(サーバー専用)。
 //
 //   DB_DRIVER=dynamodb かつ ENGAGEMENT_TABLE があるとき … AWS DynamoDB の Engagement の表(infra/ で作る)
 //   それ以外 … サーバーのメモリの中だけ(PC で試す用。サーバーを止めると消える)
@@ -9,7 +9,13 @@
 import "server-only";
 
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 import { DB_DRIVER } from "./store";
 
 export type CheerSide = "home" | "away";
@@ -40,9 +46,11 @@ function getClient() {
 const memory = globalThis as unknown as {
   __wpCheers?: Map<string, CheerTotals>;
   __wpCheerViewers?: Map<string, number>;
+  __wpPredictions?: Map<string, Map<string, CheerSide>>; // 試合 → (利用者 → 選んだほう)
 };
 memory.__wpCheers ??= new Map();
 memory.__wpCheerViewers ??= new Map();
+memory.__wpPredictions ??= new Map();
 
 const pk = (matchId: string) => `match#${matchId}`;
 
@@ -154,4 +162,133 @@ export async function addCheer(
     totals: { home: Number(res.Attributes?.home ?? 0), away: Number(res.Attributes?.away ?? 0) },
     remaining: Math.max(0, MAX_CHEERS_PER_VIEWER - used),
   };
+}
+
+// ---- 勝敗予想 ----
+//
+// ログインした人だけが、1試合に1回だけ「どちらが勝つか」を選べる(選び直せない)。
+// お金を払って参加する仕組みや、当たった人に景品・換金できるものを渡す仕組みは付けない(賭けにしないため)。
+//
+// 1回の予想で、次の3つを同時に書く(どれか1つでも書けなければ、全部書かない):
+//   pk = "match#<試合id>"、sk = "pred#<利用者>"  … その人の予想(同じ人が2回目を書こうとすると断る)
+//   pk = "match#<試合id>"、sk = "pred"           … その試合の予想の合計(home / away)
+//   pk = "user#<利用者>"、 sk = "pred#<試合id>"  … その人の予想の一覧(アカウント画面の的中数に使う)
+
+export type PredictionTotals = CheerTotals;
+
+export interface PredictionSummary {
+  totals: PredictionTotals;
+  /** その人が選んだほう(選んでいない・ログインしていないときは undefined) */
+  mine?: CheerSide;
+}
+
+/** その試合の予想の合計と、その人の予想 */
+export async function getPredictionSummary(
+  matchId: string,
+  userId: string | undefined,
+): Promise<PredictionSummary> {
+  if (!useDynamo) {
+    const picks = memory.__wpPredictions!.get(matchId) ?? new Map<string, CheerSide>();
+    const totals = { home: 0, away: 0 };
+    for (const side of picks.values()) totals[side] += 1;
+    return { totals, mine: userId ? picks.get(userId) : undefined };
+  }
+  const [totalsRes, mineRes] = await Promise.all([
+    getClient().send(new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk: "pred" } })),
+    userId
+      ? getClient().send(
+          new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk: `pred#u:${userId}` } }),
+        )
+      : Promise.resolve(undefined),
+  ]);
+  const pick = mineRes?.Item?.pick;
+  return {
+    totals: { home: Number(totalsRes.Item?.home ?? 0), away: Number(totalsRes.Item?.away ?? 0) },
+    mine: pick === "home" || pick === "away" ? pick : undefined,
+  };
+}
+
+/** 予想を入れる。もう選んでいたら "already" */
+export async function addPrediction(
+  matchId: string,
+  userId: string,
+  side: CheerSide,
+): Promise<"ok" | "already"> {
+  if (!useDynamo) {
+    const picks = memory.__wpPredictions!.get(matchId) ?? new Map<string, CheerSide>();
+    if (picks.has(userId)) return "already";
+    picks.set(userId, side);
+    memory.__wpPredictions!.set(matchId, picks);
+    return "ok";
+  }
+  const createdAt = new Date().toISOString();
+  try {
+    await getClient().send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: pk(matchId), sk: `pred#u:${userId}`, pick: side, createdAt },
+              ConditionExpression: "attribute_not_exists(pk)",
+            },
+          },
+          {
+            Put: {
+              TableName: TABLE,
+              Item: { pk: `user#${userId}`, sk: `pred#${matchId}`, matchId, pick: side, createdAt },
+            },
+          },
+          {
+            Update: {
+              TableName: TABLE,
+              Key: { pk: pk(matchId), sk: "pred" },
+              UpdateExpression: "ADD #side :one",
+              ExpressionAttributeNames: { "#side": side },
+              ExpressionAttributeValues: { ":one": 1 },
+            },
+          },
+        ],
+      }),
+    );
+    return "ok";
+  } catch (err) {
+    // 1つ目の「まだ選んでいない」の条件で断られた = もう選んでいる
+    const reasons = (err as { CancellationReasons?: { Code?: string }[] })?.CancellationReasons;
+    if (reasons?.[0]?.Code === "ConditionalCheckFailed") return "already";
+    throw err;
+  }
+}
+
+/** その人の予想の一覧(試合id と選んだほう) */
+export async function getUserPredictions(
+  userId: string,
+): Promise<{ matchId: string; pick: CheerSide }[]> {
+  if (!useDynamo) {
+    const list: { matchId: string; pick: CheerSide }[] = [];
+    for (const [matchId, picks] of memory.__wpPredictions!) {
+      const pick = picks.get(userId);
+      if (pick) list.push({ matchId, pick });
+    }
+    return list;
+  }
+  const list: { matchId: string; pick: CheerSide }[] = [];
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const res = await getClient().send(
+      new QueryCommand({
+        TableName: TABLE,
+        KeyConditionExpression: "pk = :pk AND begins_with(sk, :pred)",
+        ExpressionAttributeValues: { ":pk": `user#${userId}`, ":pred": "pred#" },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    for (const item of res.Items ?? []) {
+      if (typeof item.matchId === "string" && (item.pick === "home" || item.pick === "away")) {
+        list.push({ matchId: item.matchId, pick: item.pick });
+      }
+    }
+    startKey = res.LastEvaluatedKey;
+  } while (startKey);
+  return list;
 }

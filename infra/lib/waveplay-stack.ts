@@ -172,7 +172,8 @@ export class WavePlayStack extends Stack {
     matches.grantReadData(webRole);
     matches.grant(webRole, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     // 応援:合計を読む・数を足す(消すことはしない)
-    engagement.grant(webRole, "dynamodb:GetItem", "dynamodb:UpdateItem");
+    // 勝敗予想:1人1回の予想を書く(PutItem)・その人の予想の一覧を読む(Query)
+    engagement.grant(webRole, "dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:Query");
     // ログインした本人のニックネーム(Cognito の nickname)を書き換える。WavePlay の名簿だけ。
     // だれを書き換えるかは、サーバーがクッキーの本人から決める(app/account/actions.ts)
     webRole.addToPolicy(

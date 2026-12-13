@@ -76,6 +76,7 @@ export default async function AdminPage() {
                   <p className="text-sm text-slate-400">
                     「ライブ中」にして配信するコートを選ぶと、その試合のページでコートの映像とコメントが出ます。
                     同じコートで2つの試合を同時に「ライブ中」にはできません。
+                    試合が終わったら「終了」にして「勝ったチーム」を選ぶと、勝敗予想の答え合わせが出ます。
                   </p>
                 </div>
                 {schedule.map((m) => (

@@ -47,6 +47,7 @@ export interface Match {
   home: Competitor;
   away: Competitor;
   score?: Score;
+  winner?: "home" | "away"; // 勝ったほう(管理画面で入れる。勝敗予想の答え合わせに使う)
   venue: Venue;
   viewerCount?: number;
   thumbnailUrl?: string;

@@ -75,6 +75,7 @@ export async function updateMatchAction(
   const home = scoreValue(formData, "scoreHome");
   const away = scoreValue(formData, "scoreAway");
   const periodLabel = text(formData, "periodLabel", 20);
+  const winner = text(formData, "winner", 10);
 
   if (!id) return { ok: false, message: "試合が指定されていません。" };
   if (!status || !STATUSES.includes(status)) return { ok: false, message: "状態の値が正しくありません。" };
@@ -83,6 +84,12 @@ export async function updateMatchAction(
     return { ok: false, message: "スコアは両方入れるか、両方空にしてください。" };
   }
   if (periodLabel === null) return { ok: false, message: "セット・ピリオドは20文字までです。" };
+  if (winner === null || (winner !== "" && winner !== "home" && winner !== "away")) {
+    return { ok: false, message: "勝ったチームの値が正しくありません。" };
+  }
+  if (winner && status !== "archived") {
+    return { ok: false, message: "勝ったチームは、状態を「終了」にするときに選んでください。" };
+  }
   if (courtText === null || (courtText !== "" && !/^\d{1,2}$/.test(courtText))) {
     return { ok: false, message: "コートの値が正しくありません。" };
   }
@@ -115,6 +122,10 @@ export async function updateMatchAction(
       chatRoomArn: court.chatRoomArn,
     });
   }
+
+  // 勝ったチーム(勝敗予想の答え)
+  if (winner === "home" || winner === "away") set.winner = winner;
+  else remove.push("winner");
 
   if (home === undefined || away === undefined) {
     remove.push("score");

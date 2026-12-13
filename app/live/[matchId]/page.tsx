@@ -8,6 +8,7 @@ import { ScoreBoard } from "@/components/match/ScoreBoard";
 import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
 import { CheerPanel } from "@/components/cheer/CheerPanel";
+import { PredictionPanel } from "@/components/predict/PredictionPanel";
 import { ContentRail, RailItem } from "@/components/rail/ContentRail";
 import { MatchTile } from "@/components/rail/MatchTile";
 import { SPORT_BADGE_STYLES } from "@/constants/sports";
@@ -16,6 +17,7 @@ import { getHomeStats, getLiveMatches, getMatchById } from "@/lib/api/matches";
 import { cookies } from "next/headers";
 import {
   getCheers,
+  getPredictionSummary,
   getRemainingCheers,
   validVisitorId,
   VIEWER_COOKIE,
@@ -33,13 +35,14 @@ export default async function LivePage({ params }: LivePageProps) {
   const [user, cookieStore] = await Promise.all([getCurrentUser(), cookies()]);
   const viewerId = viewerKey(user?.userId, validVisitorId(cookieStore.get(VIEWER_COOKIE)?.value));
 
-  const [match, stats, liveMatches, cheers, cheersLeft] = await Promise.all([
+  const [match, stats, liveMatches, cheers, cheersLeft, prediction] = await Promise.all([
     getMatchById(matchId),
     getHomeStats(),
     getLiveMatches(),
     // 応援の数が読めなくても、試合のページは出す
     getCheers(matchId).catch(() => ({ home: 0, away: 0 })),
     getRemainingCheers(matchId, viewerId).catch(() => undefined),
+    getPredictionSummary(matchId, user?.userId).catch(() => undefined),
   ]);
 
   if (!match) {
@@ -105,7 +108,19 @@ export default async function LivePage({ params }: LivePageProps) {
                 {match.venue.prefecture}・{match.venue.name}
               </span>
 
-              <div className="mt-6 max-w-xl">
+              <div className="mt-6 grid max-w-3xl gap-4 md:grid-cols-2">
+                {prediction && (
+                  <PredictionPanel
+                    matchId={match.id}
+                    homeName={match.home.name}
+                    awayName={match.away.name}
+                    status={match.status}
+                    winner={match.winner}
+                    totals={prediction.totals}
+                    mine={prediction.mine}
+                    isLoggedIn={!!user}
+                  />
+                )}
                 <CheerPanel
                   matchId={match.id}
                   homeName={match.home.name}

@@ -96,7 +96,7 @@ export function MatchEditForm({
           </p>
         )}
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
           <div>
             <label htmlFor={`${idBase}-status`} className={labelClass}>
               状態
@@ -170,6 +170,21 @@ export function MatchEditForm({
               defaultValue={match.score?.periodLabel ?? ""}
               className={inputClass}
             />
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <label htmlFor={`${idBase}-winner`} className={labelClass}>
+              勝ったチーム
+            </label>
+            <select
+              id={`${idBase}-winner`}
+              name="winner"
+              defaultValue={match.winner ?? ""}
+              className={inputClass}
+            >
+              <option value="">まだ決まっていない</option>
+              <option value="home">{match.home.name}</option>
+              <option value="away">{match.away.name}</option>
+            </select>
           </div>
         </div>
 
