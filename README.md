@@ -44,12 +44,10 @@ OBSからAWS IVSへ配信する手順は **[docs/streaming-setup.md](docs/stream
 | `/live/[matchId]` | ライブ視聴。AWS IVS Player SDKによる**実再生**、配信待機表示・全画面・画質切替、スコア・ライブコメント | 配信は実、その他モック |
 | `/schedule` | スケジュール一覧(スポーツ種目タブで絞り込み) | モック |
 | `/archive` | アーカイブ一覧 | モック |
-| `/archive/[videoId]` | アーカイブ詳細(**再生は未実装**、プレースホルダー表示) | モック |
+| `/archive/[videoId]` | アーカイブ詳細(録画を CloudFront から再生。シークできる) | 管理画面でアーカイブに出した録画 |
 | `/search` | 大会名・選手名・会場名の横断検索(デバウンス250ms、URLに`?q=`反映) | `/api/search` 経由で部分一致 |
 | `/login` | ログイン(Cognito の画面へ移る) | `AUTH_DRIVER` で仮ログイン / Cognito |
-| `/account` | アカウント情報・契約プラン表示 | 同上(契約プランはまだ仮) |
-| `/pricing` | 料金プラン(ベーシック ¥980 / プレミアム ¥1,980) | 静的 |
-| `/checkout` | 決済確認画面 | **決済は発生しない**(800msのダミー処理) |
+| `/account` | アカウント情報・ニックネーム・勝敗予想の成績 | 同上 |
 | `/tournaments` | 大会一覧(スポーツ種目タブで絞り込み、カードから検索経由で試合一覧へ) | モック |
 
 レスポンシブ対応、キーボードフォーカスの可視化は全画面で対応済み。
@@ -68,10 +66,9 @@ OBSからAWS IVSへ配信する手順は **[docs/streaming-setup.md](docs/stream
 - **認証** — `AUTH_DRIVER` で切り替える。既定の `mock` はメールアドレスを localStorage に
   保存するだけの仮ログイン。`cognito` は Amazon Cognito のログイン画面を使い、本人の証明は
   httpOnly クッキーに入れる(`lib/auth/session.ts`、`app/api/auth/*`)。画面は
-  `lib/auth/AuthProvider.tsx` の `useAuth()` だけを使う。**契約プランはまだ localStorage の仮のもの。**
-- **決済** — `components/pricing/CheckoutView.tsx`。`setTimeout` でプラン契約状態を
-  書き換えるのみ。本番はStripe Checkout Sessionへのリダイレクト方式を想定
-  (カード番号の入力欄を自前で持たず、PCI DSS対応範囲を最小化する)。
+  `lib/auth/AuthProvider.tsx` の `useAuth()` だけを使う。
+- **有料会員** — 作らないことにした(2026-12-14)。料金プラン・決済の画面は消した。
+  まずは無料で見てもらう人を増やす。考え直すときは docs/phase2-tech.md の「3. 決済」を参照。
 - **ライブコメント** — `components/live/LiveCommentPanel.tsx`。そのブラウザタブの中で
   完結するローカル状態で、他の視聴者には共有されない。リアルタイム共有には
   WebSocket(API Gateway WebSocket API等)やPub/Subのバックエンドが別途必要。
@@ -110,11 +107,10 @@ components/
   ui/           汎用UIパーツ(Button, Badge, Card)
   layout/       Header, Footer, HeaderAuthArea, NotificationBell, BottomTabBar
   rail/         ContentRail, MatchTile (トップページの横スクロールレール)
-  player/       IVSPlayer, ViewerCount
+  player/       IVSPlayer(ライブ), ArchivePlayer(録画), ViewerCount
   match/        BillboardHero, LiveMatchCard, ScoreBoard, ScheduleRow, StatsBar等
   archive/      ArchiveCard
   auth/         LoginForm, AccountView
-  pricing/      PricingTable, CheckoutView
   search/       SearchView
   live/         LiveCommentPanel
   tournament/   TournamentCard, TournamentList

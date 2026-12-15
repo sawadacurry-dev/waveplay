@@ -27,7 +27,7 @@ export function HeaderAuthArea() {
 
   return (
     <Link href="/login">
-      <Button className="hidden sm:inline-flex">視聴登録</Button>
+      <Button className="hidden sm:inline-flex">ログイン</Button>
     </Link>
   );
 }

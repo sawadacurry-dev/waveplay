@@ -106,12 +106,6 @@ export function LoginForm() {
           </Button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-slate-500">
-          アカウントをお持ちでない方は{" "}
-          <Link href="/pricing" className="text-sky-400 hover:underline">
-            プランを見る
-          </Link>
-        </p>
       </div>
 
       <p className="mt-4 text-center text-xs text-slate-500">

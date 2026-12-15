@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { PlanId, User } from "@/types/user";
+import type { User } from "@/types/user";
 
 /**
  * ログイン状態を画面に配るコンテキスト。mode で2通りに動く(app/layout.tsx が渡す)。
@@ -19,16 +19,11 @@ import type { PlanId, User } from "@/types/user";
  * - cognito: Amazon Cognito でログインする。ログイン画面は Cognito のもので、
  *            ログイン中かどうかはサーバー(/api/auth/me)に聞く。
  *            本人の証明は JavaScript から読めないクッキーに入っている(lib/auth/session.ts)
- *
- * 契約プラン(planId)はどちらの mode でも、まだ localStorage に置く仮のもの。
- * 決済(Stripe)を入れるときに、サーバーの DB に移す。
  */
 
 export type AuthMode = "mock" | "cognito";
 
 const STORAGE_KEY = "waveplay:mock-user";
-/** cognito のときの仮の契約プラン。人ごとに分けて覚える */
-const planKey = (userId: string) => `waveplay:plan:${userId}`;
 
 interface AuthContextValue {
   mode: AuthMode;
@@ -39,7 +34,6 @@ interface AuthContextValue {
   /** cognito のとき:Cognito のログイン(または新規登録)画面へ移る */
   startLogin: (next: string, screen?: "login" | "signup") => void;
   logout: () => void;
-  subscribe: (planId: PlanId) => void;
   /** ニックネームを保存できたあと、画面の表示をそろえる(保存はサーバーの app/account/actions.ts) */
   applyNickname: (nickname: string) => void;
 }
@@ -58,14 +52,8 @@ function isValidUser(value: unknown): value is User {
     typeof u.id === "string" &&
     typeof u.name === "string" &&
     typeof u.email === "string" &&
-    typeof u.avatarInitial === "string" &&
-    (u.planId === null || u.planId === "basic" || u.planId === "premium")
+    typeof u.avatarInitial === "string"
   );
-}
-
-function readPlan(userId: string): PlanId | null {
-  const v = window.localStorage.getItem(planKey(userId));
-  return v === "basic" || v === "premium" ? v : null;
 }
 
 /** サーバーが返したログイン中の人を、画面で使う User の形にする */
@@ -84,7 +72,6 @@ function toUser(session: SessionResponse): User {
     nickname: session.nickname ?? "",
     email: session.email,
     avatarInitial: namePart.charAt(0).toUpperCase(),
-    planId: readPlan(session.userId),
     isAdmin: session.isAdmin === true,
   };
 }
@@ -161,7 +148,6 @@ export function AuthProvider({
         name: namePart,
         email,
         avatarInitial: namePart.charAt(0).toUpperCase(),
-        planId: null,
       });
     },
     [persist]
@@ -193,19 +179,6 @@ export function AuthProvider({
     form.submit();
   }, [mode, persist]);
 
-  const subscribe = useCallback(
-    (planId: PlanId) => {
-      if (!user) return;
-      if (mode === "cognito") {
-        window.localStorage.setItem(planKey(user.id), planId);
-        setUser({ ...user, planId });
-      } else {
-        persist({ ...user, planId });
-      }
-    },
-    [mode, user, persist]
-  );
-
   const applyNickname = useCallback((nickname: string) => {
     setUser((prev) =>
       prev
@@ -215,8 +188,8 @@ export function AuthProvider({
   }, []);
 
   const value = useMemo(
-    () => ({ mode, user, isLoading, login, startLogin, logout, subscribe, applyNickname }),
-    [mode, user, isLoading, login, startLogin, logout, subscribe, applyNickname]
+    () => ({ mode, user, isLoading, login, startLogin, logout, applyNickname }),
+    [mode, user, isLoading, login, startLogin, logout, applyNickname]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

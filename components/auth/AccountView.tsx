@@ -2,9 +2,8 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { CreditCard, LogOut, Mail, Settings, User as UserIcon } from "lucide-react";
+import { LogOut, Mail, Settings, User as UserIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
-import { PLANS } from "@/types/user";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import Link from "next/link";
@@ -24,7 +23,6 @@ export function AccountView() {
     return <div className="h-40 animate-pulse rounded-xl bg-white/5" />;
   }
 
-  const currentPlan = PLANS.find((p) => p.id === user.planId);
 
   return (
     <div className="space-y-6">
@@ -40,34 +38,6 @@ export function AccountView() {
           </p>
         </div>
       </div>
-
-      <Card className="p-6">
-        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <CreditCard className="h-4 w-4" />
-          契約プラン
-        </h2>
-
-        {currentPlan ? (
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-semibold text-slate-100">{currentPlan.name}</p>
-              <p className="text-sm text-slate-500">
-                月額 ¥{currentPlan.priceMonthly.toLocaleString()}
-              </p>
-            </div>
-            <Link href="/pricing">
-              <Button variant="secondary">プランを変更</Button>
-            </Link>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-slate-500">現在、有料プランには加入していません</p>
-            <Link href="/pricing">
-              <Button>プランを見る</Button>
-            </Link>
-          </div>
-        )}
-      </Card>
 
       <Card className="p-6">
         <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-200">
