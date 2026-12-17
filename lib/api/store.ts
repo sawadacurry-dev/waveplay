@@ -247,3 +247,56 @@ export async function archiveScheduleMatch(
     }),
   );
 }
+
+/**
+ * 1ポイントずつの記録を書き換える(管理画面のポイント入力から)。
+ * スコアの表示(score)も同じときに書き換える。
+ *
+ * 2台で同時に押したり、ボタンを2回押したりしても記録がずれないように、
+ * 「今の記録の長さ」が expectedLength のときだけ書く(違えば ConditionalCheckFailedException)。
+ * expectedLength が null のときは「まだ記録がない」ときだけ書く(記録を始めるとき)。
+ * points が null のときは記録とスコアを消す(やり直すとき)。
+ */
+export async function savePointRecord(
+  id: string,
+  points: Match["points"] | null,
+  score: Match["score"] | null,
+  expectedLength: number | null,
+): Promise<void> {
+  const names: Record<string, string> = { "#collection": "collection", "#points": "points" };
+  const values: Record<string, unknown> = { ":schedule": "schedule" };
+  let condition = "attribute_exists(id) AND #collection = :schedule";
+  if (expectedLength === null) {
+    condition += " AND attribute_not_exists(#points)";
+  } else {
+    names["#log"] = "log";
+    values[":n"] = expectedLength;
+    condition += " AND size(#points.#log) = :n";
+  }
+
+  let expression: string;
+  if (points) {
+    values[":points"] = points;
+    names["#score"] = "score";
+    if (score) {
+      values[":score"] = score;
+      expression = "SET #points = :points, #score = :score";
+    } else {
+      expression = "SET #points = :points REMOVE #score";
+    }
+  } else {
+    names["#score"] = "score";
+    expression = "REMOVE #points, #score";
+  }
+
+  await getClient().send(
+    new UpdateCommand({
+      TableName: requireTableName(),
+      Key: { id },
+      UpdateExpression: expression,
+      ConditionExpression: condition,
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
+    }),
+  );
+}

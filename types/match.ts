@@ -36,6 +36,16 @@ export interface Venue {
   name: string;
 }
 
+// 1ポイントずつの記録(いまはビーチテニスだけ)。計算は lib/scoring/beach-tennis.ts
+export interface PointRecord {
+  /** 1文字が1ポイント。"h"=home が取った、"a"=away が取った */
+  log: string;
+  /** 何セットマッチか・最後をマッチタイブレークにするか */
+  format: { sets: 1 | 3; finalMatchTiebreak: boolean };
+  /** 最初にサーブしたチーム */
+  firstServer: "home" | "away";
+}
+
 // 試合(配信)のメインエンティティ
 export interface Match {
   id: string;
@@ -47,6 +57,7 @@ export interface Match {
   home: Competitor;
   away: Competitor;
   score?: Score;
+  points?: PointRecord; // 1ポイントずつの記録(あれば score はここから計算して入れる)
   winner?: "home" | "away"; // 勝ったほう(管理画面で入れる。勝敗予想の答え合わせに使う)
   venue: Venue;
   viewerCount?: number;

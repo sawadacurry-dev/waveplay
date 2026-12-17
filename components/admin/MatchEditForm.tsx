@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/Card";
 import { SPORT_LABELS, type Match } from "@/types/match";
 import { cn } from "@/lib/utils";
 import { MatchDetailsFields } from "./MatchDetailsFields";
+import { PointPanel } from "./PointPanel";
 import { inputClass, labelClass } from "./styles";
 
 const STATUS_LABELS = { upcoming: "配信予定", live: "ライブ中", archived: "終了" } as const;
@@ -154,45 +155,50 @@ export function MatchEditForm({
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor={`${idBase}-home`} className={labelClass}>
-              {match.home.name}
-            </label>
-            <input
-              id={`${idBase}-home`}
-              name="scoreHome"
-              inputMode="numeric"
-              pattern="\d{1,3}"
-              defaultValue={match.score?.home ?? ""}
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor={`${idBase}-away`} className={labelClass}>
-              {match.away.name}
-            </label>
-            <input
-              id={`${idBase}-away`}
-              name="scoreAway"
-              inputMode="numeric"
-              pattern="\d{1,3}"
-              defaultValue={match.score?.away ?? ""}
-              className={inputClass}
-            />
-          </div>
-          <div className="col-span-2 sm:col-span-1">
-            <label htmlFor={`${idBase}-period`} className={labelClass}>
-              セット・ピリオド
-            </label>
-            <input
-              id={`${idBase}-period`}
-              name="periodLabel"
-              maxLength={20}
-              placeholder="第2セット"
-              defaultValue={match.score?.periodLabel ?? ""}
-              className={inputClass}
-            />
-          </div>
+          {/* ポイントを1つずつ記録している試合は、スコアを記録から計算するので欄を出さない */}
+          {!match.points && (
+            <>
+            <div>
+              <label htmlFor={`${idBase}-home`} className={labelClass}>
+                {match.home.name}
+              </label>
+              <input
+                id={`${idBase}-home`}
+                name="scoreHome"
+                inputMode="numeric"
+                pattern="\d{1,3}"
+                defaultValue={match.score?.home ?? ""}
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor={`${idBase}-away`} className={labelClass}>
+                {match.away.name}
+              </label>
+              <input
+                id={`${idBase}-away`}
+                name="scoreAway"
+                inputMode="numeric"
+                pattern="\d{1,3}"
+                defaultValue={match.score?.away ?? ""}
+                className={inputClass}
+              />
+            </div>
+            <div className="col-span-2 sm:col-span-1">
+              <label htmlFor={`${idBase}-period`} className={labelClass}>
+                セット・ピリオド
+              </label>
+              <input
+                id={`${idBase}-period`}
+                name="periodLabel"
+                maxLength={20}
+                placeholder="第2セット"
+                defaultValue={match.score?.periodLabel ?? ""}
+                className={inputClass}
+              />
+            </div>
+            </>
+          )}
           <div className="col-span-2 sm:col-span-1">
             <label htmlFor={`${idBase}-winner`} className={labelClass}>
               勝ったチーム
@@ -217,6 +223,20 @@ export function MatchEditForm({
           </Button>
         </div>
       </form>
+
+      {match.sport === "beach-tennis" && (
+        <section className="mt-3 space-y-2 border-t border-white/5 pt-3">
+          <h3 className="text-sm font-semibold text-slate-300">
+            ポイント入力
+            {!match.points && (
+              <span className="ml-2 font-normal text-slate-400">
+                1ポイントずつ記録すると、ゲーム・セット・サーブを自動で数えます
+              </span>
+            )}
+          </h3>
+          <PointPanel match={match} />
+        </section>
+      )}
 
       <details className="mt-3 border-t border-white/5 pt-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-slate-100">

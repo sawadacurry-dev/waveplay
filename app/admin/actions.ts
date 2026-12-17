@@ -16,8 +16,17 @@ import {
   createScheduleMatch,
   deleteScheduleMatch,
   loadMatches,
+  savePointRecord,
   updateScheduleMatch,
 } from "@/lib/api/store";
+import {
+  computeScore,
+  isValidPointLog,
+  MAX_POINTS,
+  toDisplayScore,
+  type PointFormat,
+  type Side,
+} from "@/lib/scoring/beach-tennis";
 import { SPORT_LABELS, type BroadcastStatus, type Match, type SportCategory } from "@/types/match";
 
 export type AdminActionState = { ok: boolean; message: string } | null;
@@ -129,7 +138,10 @@ export async function updateMatchAction(
   if (winner === "home" || winner === "away") set.winner = winner;
   else remove.push("winner");
 
-  if (home === undefined || away === undefined) {
+  // ポイントを1つずつ記録している試合は、スコアの欄が出ていない(記録から計算する)
+  if (!formData.has("scoreHome")) {
+    // スコアはそのまま
+  } else if (home === undefined || away === undefined) {
     remove.push("score");
   } else {
     set.score = { home, away, ...(periodLabel ? { periodLabel } : {}) };
@@ -310,4 +322,129 @@ export async function archiveMatchAction(
   }
   refresh();
   return { ok: true, message: "アーカイブに出しました。" };
+}
+
+// ---- 1ポイントずつのスコア入力(ビーチテニス) ----
+
+/** 記録から、画面に出すスコアを作る */
+function scoreFromRecord(points: NonNullable<Match["points"]>): Match["score"] {
+  return toDisplayScore(computeScore(points.log, points.format, points.firstServer));
+}
+
+/** ポイントの記録を始める(形式と最初のサーブを決める) */
+export async function startPointsAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  const sets = text(formData, "sets", 2);
+  const firstServer = text(formData, "firstServer", 10);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+  if (sets !== "1" && sets !== "3" && sets !== "3mtb") {
+    return { ok: false, message: "試合の形式を選んでください。" };
+  }
+  if (firstServer !== "home" && firstServer !== "away") {
+    return { ok: false, message: "最初にサーブするチームを選んでください。" };
+  }
+
+  const { schedule } = await loadMatches();
+  const match = schedule.find((m) => m.id === id);
+  if (!match) return { ok: false, message: "その試合が見つかりませんでした。" };
+  if (match.sport !== "beach-tennis") {
+    return { ok: false, message: "ポイントの記録は、いまはビーチテニスだけです。" };
+  }
+
+  const format: PointFormat =
+    sets === "1"
+      ? { sets: 1, finalMatchTiebreak: false }
+      : { sets: 3, finalMatchTiebreak: sets === "3mtb" };
+  const points = { log: "", format, firstServer: firstServer as Side };
+
+  try {
+    await savePointRecord(id, points, scoreFromRecord(points), null);
+  } catch (err) {
+    const name = (err as { name?: string })?.name;
+    if (name === "ConditionalCheckFailedException") {
+      return { ok: false, message: "もう記録が始まっています。画面を読み込み直してください。" };
+    }
+    return failed(err);
+  }
+  refresh();
+  return { ok: true, message: "記録を始めました。" };
+}
+
+/**
+ * 1ポイント足す・1つ戻す・記録を消す。
+ * op: "home" | "away" | "undo" | "reset"
+ * count: 画面に出ていたときの記録の長さ(2回押し・2台同時を防ぐ)
+ */
+export async function pointAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  const op = text(formData, "op", 10);
+  const countText = text(formData, "count", 4);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+  if (op !== "home" && op !== "away" && op !== "undo" && op !== "reset") {
+    return { ok: false, message: "操作の値が正しくありません。" };
+  }
+  if (!countText || !/^\d{1,4}$/.test(countText)) {
+    return { ok: false, message: "画面を読み込み直してください。" };
+  }
+  const count = Number(countText);
+
+  const { schedule } = await loadMatches();
+  const match = schedule.find((m) => m.id === id);
+  if (!match?.points || !isValidPointLog(match.points.log)) {
+    return { ok: false, message: "記録が見つかりませんでした。画面を読み込み直してください。" };
+  }
+  const current = match.points;
+  if (current.log.length !== count) {
+    return { ok: false, message: "ほかの画面で記録が変わりました。画面を読み込み直してください。" };
+  }
+
+  if (op === "reset") {
+    try {
+      await savePointRecord(id, null, null, count);
+    } catch (err) {
+      return pointFailed(err);
+    }
+    refresh();
+    return { ok: true, message: "記録を消しました。" };
+  }
+
+  let log: string;
+  if (op === "undo") {
+    if (count === 0) return { ok: false, message: "戻すポイントがありません。" };
+    log = current.log.slice(0, -1);
+  } else {
+    if (computeScore(current.log, current.format, current.firstServer).finished) {
+      return { ok: false, message: "試合はもう終わっています。間違えたときは「1つ戻す」を押してください。" };
+    }
+    if (count >= MAX_POINTS) return { ok: false, message: "これ以上は記録できません。" };
+    log = current.log + (op === "home" ? "h" : "a");
+  }
+
+  const points = { ...current, log };
+  try {
+    await savePointRecord(id, points, scoreFromRecord(points), count);
+  } catch (err) {
+    return pointFailed(err);
+  }
+  refresh();
+  return { ok: true, message: op === "undo" ? "1つ戻しました。" : "" };
+}
+
+function pointFailed(err: unknown): AdminActionState {
+  if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+    return { ok: false, message: "ほかの画面で記録が変わりました。画面を読み込み直してください。" };
+  }
+  return failed(err);
 }
