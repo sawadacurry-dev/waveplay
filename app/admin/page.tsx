@@ -51,7 +51,7 @@ export const metadata: Metadata = {
  * ここで出し分けるのは見た目のためで、保存のたびに app/admin/actions.ts でも確かめる。
  */
 export default async function AdminPage() {
-  const [user, { schedule, courts }] = await Promise.all([getCurrentUser(), loadMatches()]);
+  const [user, { schedule, archives, courts }] = await Promise.all([getCurrentUser(), loadMatches()]);
   const recordings = user?.isAdmin ? await loadRecordingOptions(courts) : undefined;
   const live = schedule.filter((m) => m.status === "live");
   const liveCount = live.length;
@@ -128,6 +128,22 @@ export default async function AdminPage() {
                 <h2 className="text-lg font-semibold text-slate-100">試合を作る</h2>
                 <CreateMatchForm />
               </section>
+
+              {archives.length > 0 && (
+                <section className="space-y-2">
+                  <h2 className="text-lg font-semibold text-slate-100">アーカイブにした試合の検証の数字</h2>
+                  <ul className="space-y-1 text-sm">
+                    {archives.map((m) => (
+                      <li key={m.id}>
+                        <a href={`/admin/stats/${m.id}`} className="text-sky-400 hover:text-sky-300">
+                          {m.home.name} vs {m.away.name}
+                          <span className="ml-2 text-slate-500">{m.round ?? m.tournamentName}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </>
           )}
         </div>

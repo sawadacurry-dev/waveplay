@@ -48,11 +48,13 @@ const memory = globalThis as unknown as {
   __wpCheerViewers?: Map<string, number>;
   __wpPredictions?: Map<string, Map<string, CheerSide>>; // 試合 → (利用者 → 選んだほう)
   __wpSecondHalf?: Map<string, Map<string, CheerSide>>; // 後半予想。形は同じ
+  __wpViews?: Map<string, Map<string, ViewRecord>>; // 試合 → (見ている人 → 見ていた時間)
 };
 memory.__wpCheers ??= new Map();
 memory.__wpCheerViewers ??= new Map();
 memory.__wpPredictions ??= new Map();
 memory.__wpSecondHalf ??= new Map();
+memory.__wpViews ??= new Map();
 
 const pk = (matchId: string) => `match#${matchId}`;
 
@@ -309,4 +311,116 @@ export async function getUserPredictions(
     startKey = res.LastEvaluatedKey;
   } while (startKey);
   return list;
+}
+
+// ---- 検証用の計測(見ていた時間) ----
+//
+// 試合ページを開いている人の画面が、1分ごとに「まだ見ている」を送ってくる(components/match/ViewBeacon.tsx)。
+// 1人1行で、最初に来た時刻・最後に来た時刻・グループ(A/B)だけを残す。名前やメールは残さない。
+//   pk = "match#<試合id>"、sk = "view#<見ている人>"
+// 「途中で見るのをやめたか」は、最後に来た時刻と、試合が終わった時刻(points.times)を比べてわかる。
+
+/** 観戦会の A/B。a = 予想や AI なしで見る、b = いつもどおり(予想・AI あり) */
+export type ViewGroup = "a" | "b";
+
+export interface ViewRecord {
+  firstSeen: number; // ミリ秒
+  lastSeen: number;
+  beats: number;
+  group: ViewGroup;
+}
+
+/** 計測の行を残す日数(最終発表のあとまで残す) */
+const VIEW_ROW_DAYS = 90;
+/** これより短い間に来た「見ている」は数えない(連打や二重送信で行を書きすぎないため) */
+export const VIEW_BEAT_MIN_MS = 30_000;
+
+/** 「見ている」を1回記録する。短い間に2回来たら、2回目は何もしない */
+export async function recordView(matchId: string, viewerId: string, group: ViewGroup): Promise<void> {
+  const now = Date.now();
+  if (!useDynamo) {
+    const views = memory.__wpViews!.get(matchId) ?? new Map<string, ViewRecord>();
+    const v = views.get(viewerId);
+    if (v && now - v.lastSeen < VIEW_BEAT_MIN_MS) return;
+    views.set(viewerId, {
+      firstSeen: v?.firstSeen ?? now,
+      lastSeen: now,
+      beats: (v?.beats ?? 0) + 1,
+      group,
+    });
+    memory.__wpViews!.set(matchId, views);
+    return;
+  }
+  try {
+    await getClient().send(
+      new UpdateCommand({
+        TableName: TABLE,
+        Key: { pk: pk(matchId), sk: `view#${viewerId}` },
+        UpdateExpression:
+          "SET firstSeen = if_not_exists(firstSeen, :now), lastSeen = :now, grp = :g, expiresAt = :exp ADD beats :one",
+        ConditionExpression: "attribute_not_exists(lastSeen) OR lastSeen < :recent",
+        ExpressionAttributeValues: {
+          ":now": now,
+          ":g": group,
+          ":one": 1,
+          ":recent": now - VIEW_BEAT_MIN_MS,
+          ":exp": Math.floor(now / 1000) + VIEW_ROW_DAYS * 24 * 60 * 60,
+        },
+      }),
+    );
+  } catch (err) {
+    if ((err as { name?: string })?.name === "ConditionalCheckFailedException") return;
+    throw err;
+  }
+}
+
+/** 管理画面の「検証の数字」に使う、その試合の1人ずつの記録 */
+export interface MatchEngagementRows {
+  /** 見ている人 → 見ていた時間 */
+  views: Map<string, ViewRecord>;
+  /** 利用者 → 試合前の予想 */
+  picks: Map<string, CheerSide>;
+  /** 利用者 → 後半予想 */
+  secondHalfPicks: Map<string, CheerSide>;
+}
+
+/** その試合の、見ていた時間と予想を1人ずつ読む(管理画面だけで使う。観客の画面からは呼ばない) */
+export async function getMatchEngagementRows(matchId: string): Promise<MatchEngagementRows> {
+  if (!useDynamo) {
+    return {
+      views: new Map(memory.__wpViews!.get(matchId) ?? []),
+      picks: new Map(memory.__wpPredictions!.get(matchId) ?? []),
+      secondHalfPicks: new Map(memory.__wpSecondHalf!.get(matchId) ?? []),
+    };
+  }
+  const rows: MatchEngagementRows = { views: new Map(), picks: new Map(), secondHalfPicks: new Map() };
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const res = await getClient().send(
+      new QueryCommand({
+        TableName: TABLE,
+        KeyConditionExpression: "pk = :pk",
+        ExpressionAttributeValues: { ":pk": pk(matchId) },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    for (const item of res.Items ?? []) {
+      const sk = String(item.sk ?? "");
+      const pick = item.pick === "home" || item.pick === "away" ? (item.pick as CheerSide) : undefined;
+      if (sk.startsWith("view#")) {
+        rows.views.set(sk.slice(5), {
+          firstSeen: Number(item.firstSeen ?? 0),
+          lastSeen: Number(item.lastSeen ?? 0),
+          beats: Number(item.beats ?? 0),
+          group: item.grp === "a" ? "a" : "b",
+        });
+      } else if (sk.startsWith("pred#u:") && pick) {
+        rows.picks.set(sk.slice(7), pick);
+      } else if (sk.startsWith("pred2#u:") && pick) {
+        rows.secondHalfPicks.set(sk.slice(8), pick);
+      }
+    }
+    startKey = res.LastEvaluatedKey;
+  } while (startKey);
+  return rows;
 }

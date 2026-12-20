@@ -239,6 +239,11 @@ export function MatchEditForm({
         </section>
       )}
       {match.sport === "beach-tennis" && <InsightAdminPanel match={match} />}
+      <p className="mt-3 text-sm">
+        <a href={`/admin/stats/${match.id}`} className="text-sky-400 hover:text-sky-300">
+          検証の数字(見ていた時間・予想の割合)を見る →
+        </a>
+      </p>
 
       <details className="mt-3 border-t border-white/5 pt-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-slate-100">

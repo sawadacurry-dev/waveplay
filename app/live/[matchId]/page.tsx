@@ -6,6 +6,7 @@ import { IVSPlayer } from "@/components/player/IVSPlayer";
 import { ViewerCount } from "@/components/player/ViewerCount";
 import { ScoreBoard } from "@/components/match/ScoreBoard";
 import { AiInsightPanel } from "@/components/match/AiInsightPanel";
+import { ViewBeacon } from "@/components/match/ViewBeacon";
 import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
 import { CheerPanel } from "@/components/cheer/CheerPanel";
@@ -30,10 +31,14 @@ import { getCurrentUser } from "@/lib/auth/current-user";
 
 interface LivePageProps {
   params: Promise<{ matchId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default async function LivePage({ params }: LivePageProps) {
-  const { matchId } = await params;
+export default async function LivePage({ params, searchParams }: LivePageProps) {
+  const [{ matchId }, query] = await Promise.all([params, searchParams]);
+  // 観戦会の A/B。?g=a で開くと「普通に見る」(予想と AI を出さない)。それ以外はいつもどおり(b)
+  const group = query.g === "a" ? "a" : "b";
+  const withPredictions = group === "b";
   // 応援の「あと何回押せるか」を出すために、だれが見ているかを調べる
   const [user, cookieStore] = await Promise.all([getCurrentUser(), cookies()]);
   const viewerId = viewerKey(user?.userId, validVisitorId(cookieStore.get(VIEWER_COOKIE)?.value));
@@ -116,7 +121,7 @@ export default async function LivePage({ params }: LivePageProps) {
               </span>
 
               {/* AI の前半要約・後半予想(管理画面で「試合ページに出す」を押したものだけ) */}
-              {match.ai?.published && (
+              {withPredictions && match.ai?.published && (
                 <AiInsightPanel
                   ai={match.ai}
                   homeName={match.home.name}
@@ -126,7 +131,7 @@ export default async function LivePage({ params }: LivePageProps) {
               )}
 
               <div className="mt-6 grid max-w-3xl gap-4 md:grid-cols-2">
-                {prediction && (
+                {withPredictions && prediction && (
                   <PredictionPanel
                     matchId={match.id}
                     homeName={match.home.name}
@@ -138,7 +143,7 @@ export default async function LivePage({ params }: LivePageProps) {
                     isLoggedIn={!!user}
                   />
                 )}
-                {match.ai && secondHalfState !== "none" && secondHalf && (
+                {withPredictions && match.ai && secondHalfState !== "none" && secondHalf && (
                   <SecondHalfPanel
                     matchId={match.id}
                     homeName={match.home.name}
@@ -160,6 +165,11 @@ export default async function LivePage({ params }: LivePageProps) {
                   canCheer={match.status === "live" || match.status === "upcoming"}
                 />
               </div>
+
+              <ViewBeacon matchId={match.id} group={group} />
+              <p className="mt-4 max-w-3xl text-[11px] text-slate-500">
+                探究の検証のため、このページを見ていた時間を、名前のない番号で記録しています。
+              </p>
             </div>
           </div>
 
