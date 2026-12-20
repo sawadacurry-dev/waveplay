@@ -245,6 +245,21 @@ export class WavePlayStack extends Stack {
       }),
     );
 
+    // AI の前半要約・後半予想(管理画面のボタンからだけ呼ぶ。lib/ai/match-insight.ts)
+    // Bedrock の Claude Sonnet 4.6 で文を作る(推論)だけを許可する。
+    // 「jp.」の推論プロファイルは東京か大阪のどちらかで動くので、両方の地域のモデルを許可する
+    // 💰 1回 数円。呼ぶのは管理者がボタンを押したときだけ
+    webRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock:InvokeModel"],
+        resources: [
+          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/jp.anthropic.claude-sonnet-4-6`,
+          "arn:aws:bedrock:ap-northeast-1::foundation-model/anthropic.claude-sonnet-4-6",
+          "arn:aws:bedrock:ap-northeast-3::foundation-model/anthropic.claude-sonnet-4-6",
+        ],
+      }),
+    );
+
     // ---- deploy のあとに表示する値(Web サーバーの環境変数に設定する) ----
     new CfnOutput(this, "MatchesTable", {
       value: matches.tableName,

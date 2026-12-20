@@ -5,6 +5,7 @@ import { Footer } from "@/components/layout/Footer";
 import { IVSPlayer } from "@/components/player/IVSPlayer";
 import { ViewerCount } from "@/components/player/ViewerCount";
 import { ScoreBoard } from "@/components/match/ScoreBoard";
+import { AiInsightPanel } from "@/components/match/AiInsightPanel";
 import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
 import { CheerPanel } from "@/components/cheer/CheerPanel";
@@ -107,6 +108,16 @@ export default async function LivePage({ params }: LivePageProps) {
                 <MapPin className="h-4 w-4" />
                 {match.venue.prefecture}・{match.venue.name}
               </span>
+
+              {/* AI の前半要約・後半予想(管理画面で「試合ページに出す」を押したものだけ) */}
+              {match.ai?.published && (
+                <AiInsightPanel
+                  ai={match.ai}
+                  homeName={match.home.name}
+                  awayName={match.away.name}
+                  className="mt-6 max-w-3xl"
+                />
+              )}
 
               <div className="mt-6 grid max-w-3xl gap-4 md:grid-cols-2">
                 {prediction && (

@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/Card";
 import { SPORT_LABELS, type Match } from "@/types/match";
 import { cn } from "@/lib/utils";
 import { MatchDetailsFields } from "./MatchDetailsFields";
+import { InsightAdminPanel } from "./InsightAdminPanel";
 import { PointPanel } from "./PointPanel";
 import { inputClass, labelClass } from "./styles";
 
@@ -237,6 +238,7 @@ export function MatchEditForm({
           <PointPanel match={match} />
         </section>
       )}
+      {match.sport === "beach-tennis" && <InsightAdminPanel match={match} />}
 
       <details className="mt-3 border-t border-white/5 pt-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-slate-100">

@@ -27,6 +27,8 @@ import {
   type PointFormat,
   type Side,
 } from "@/lib/scoring/beach-tennis";
+import { buildFirstSetFacts } from "@/lib/ai/first-set-facts";
+import { generateInsight, InsightError } from "@/lib/ai/match-insight";
 import { SPORT_LABELS, type BroadcastStatus, type Match, type SportCategory } from "@/types/match";
 
 export type AdminActionState = { ok: boolean; message: string } | null;
@@ -316,6 +318,8 @@ export async function archiveMatchAction(
       archiveUrl: recording.playbackUrl,
       archiveDurationLabel: recording.durationMs ? durationLabel(recording.durationMs) : undefined,
       thumbnailUrl: recording.thumbnailUrl,
+      // 録画の始まり。ポイントの時刻と合わせて、録画の何秒目かを出す(ビーチショートが読む)
+      archiveStartedAt: recording.startedAt || undefined,
     });
   } catch (err) {
     return failed(err);
@@ -361,7 +365,7 @@ export async function startPointsAction(
     sets === "1"
       ? { sets: 1, finalMatchTiebreak: false }
       : { sets: 3, finalMatchTiebreak: sets === "3mtb" };
-  const points = { log: "", format, firstServer: firstServer as Side };
+  const points = { log: "", format, firstServer: firstServer as Side, times: [] as number[] };
 
   try {
     await savePointRecord(id, points, scoreFromRecord(points), null);
@@ -420,19 +424,28 @@ export async function pointAction(
     return { ok: true, message: "記録を消しました。" };
   }
 
+  // 時刻は log と同じ長さのときだけ続ける(時刻を残す前に始めた記録・形が崩れた記録には付けない)
+  const times =
+    Array.isArray(current.times) && current.times.length === count ? current.times : undefined;
+
   let log: string;
+  let nextTimes: number[] | undefined;
   if (op === "undo") {
     if (count === 0) return { ok: false, message: "戻すポイントがありません。" };
     log = current.log.slice(0, -1);
+    nextTimes = times?.slice(0, -1);
   } else {
     if (computeScore(current.log, current.format, current.firstServer).finished) {
       return { ok: false, message: "試合はもう終わっています。間違えたときは「1つ戻す」を押してください。" };
     }
     if (count >= MAX_POINTS) return { ok: false, message: "これ以上は記録できません。" };
     log = current.log + (op === "home" ? "h" : "a");
+    nextTimes = times ? [...times, Date.now()] : undefined;
   }
 
-  const points = { ...current, log };
+  const points: NonNullable<Match["points"]> = { ...current, log };
+  if (nextTimes) points.times = nextTimes;
+  else delete points.times;
   try {
     await savePointRecord(id, points, scoreFromRecord(points), count);
   } catch (err) {
@@ -447,4 +460,87 @@ function pointFailed(err: unknown): AdminActionState {
     return { ok: false, message: "ほかの画面で記録が変わりました。画面を読み込み直してください。" };
   }
   return failed(err);
+}
+
+// ---- AI の前半要約・後半予想 ----
+
+/**
+ * 第1セットの記録から、AI の要約・予想を作る(作り直すときも同じ)。
+ * 作ったものは、まだ試合ページに出さない(published: false)。管理画面で読んでから出す。
+ * 💰 押すたびに Bedrock を1回呼ぶ(約2円)
+ */
+export async function generateInsightAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+
+  const { schedule } = await loadMatches();
+  const match = schedule.find((m) => m.id === id);
+  if (!match?.points || !isValidPointLog(match.points.log)) {
+    return { ok: false, message: "ポイントの記録がありません。" };
+  }
+  const { log, format, firstServer } = match.points;
+  if (format.sets !== 3) {
+    return { ok: false, message: "1セットマッチには後半がないので、AI の予想は作れません。" };
+  }
+  const names = { home: match.home.name, away: match.away.name };
+  const facts = buildFirstSetFacts(log, format, firstServer, names);
+  if (!facts) return { ok: false, message: "第1セットが終わってから押してください。" };
+
+  let ai;
+  try {
+    ai = await generateInsight(facts, names);
+  } catch (err) {
+    if (err instanceof InsightError) return { ok: false, message: err.message };
+    console.error("[admin] AI の要約・予想を作れませんでした", err);
+    return {
+      ok: false,
+      message: "AI を呼べませんでした。時間をおいて、もう一度押してください。",
+    };
+  }
+
+  try {
+    await updateScheduleMatch(id, { ai });
+  } catch (err) {
+    return failed(err);
+  }
+  refresh();
+  return { ok: true, message: "作りました。読んでから「試合ページに出す」を押してください。" };
+}
+
+/** AI の要約・予想を、試合ページに出す・隠す・消す。op: "publish" | "hide" | "delete" */
+export async function insightVisibilityAction(
+  _prev: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const denied = await guard();
+  if (denied) return { ok: false, message: denied };
+
+  const id = text(formData, "id", 100);
+  const op = text(formData, "op", 10);
+  if (!id) return { ok: false, message: "試合が指定されていません。" };
+  if (op !== "publish" && op !== "hide" && op !== "delete") {
+    return { ok: false, message: "操作の値が正しくありません。" };
+  }
+
+  const { schedule } = await loadMatches();
+  const match = schedule.find((m) => m.id === id);
+  if (!match?.ai) return { ok: false, message: "AI の要約・予想がありません。" };
+
+  try {
+    if (op === "delete") await updateScheduleMatch(id, {}, ["ai"]);
+    else await updateScheduleMatch(id, { ai: { ...match.ai, published: op === "publish" } });
+  } catch (err) {
+    return failed(err);
+  }
+  refresh();
+  return {
+    ok: true,
+    message: op === "publish" ? "試合ページに出しました。" : op === "hide" ? "隠しました。" : "消しました。",
+  };
 }

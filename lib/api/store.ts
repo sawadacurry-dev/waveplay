@@ -217,7 +217,12 @@ export async function deleteScheduleMatch(id: string): Promise<void> {
  */
 export async function archiveScheduleMatch(
   id: string,
-  archive: { archiveUrl: string; archiveDurationLabel?: string; thumbnailUrl?: string },
+  archive: {
+    archiveUrl: string;
+    archiveDurationLabel?: string;
+    thumbnailUrl?: string;
+    archiveStartedAt?: string;
+  },
 ): Promise<void> {
   const values: Record<string, unknown> = {
     ":archive": "archive",
@@ -231,6 +236,10 @@ export async function archiveScheduleMatch(
   if (archive.archiveDurationLabel) {
     values[":dur"] = archive.archiveDurationLabel;
     sets.push("archiveDurationLabel = :dur");
+  }
+  if (archive.archiveStartedAt) {
+    values[":started"] = archive.archiveStartedAt;
+    sets.push("archiveStartedAt = :started");
   }
   if (archive.thumbnailUrl) {
     values[":thumb"] = archive.thumbnailUrl;
@@ -255,7 +264,7 @@ export async function archiveScheduleMatch(
  * 2台で同時に押したり、ボタンを2回押したりしても記録がずれないように、
  * 「今の記録の長さ」が expectedLength のときだけ書く(違えば ConditionalCheckFailedException)。
  * expectedLength が null のときは「まだ記録がない」ときだけ書く(記録を始めるとき)。
- * points が null のときは記録とスコアを消す(やり直すとき)。
+ * points が null のときは記録とスコア(と AI の要約・予想)を消す(やり直すとき)。
  */
 export async function savePointRecord(
   id: string,
@@ -286,7 +295,9 @@ export async function savePointRecord(
     }
   } else {
     names["#score"] = "score";
-    expression = "REMOVE #points, #score";
+    names["#ai"] = "ai";
+    // 記録を消すときは、その記録から作った AI の要約・予想も消す
+    expression = "REMOVE #points, #score, #ai";
   }
 
   await getClient().send(

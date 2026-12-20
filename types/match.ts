@@ -44,6 +44,28 @@ export interface PointRecord {
   format: { sets: 1 | 3; finalMatchTiebreak: boolean };
   /** 最初にサーブしたチーム */
   firstServer: "home" | "away";
+  /**
+   * log の1文字ごとに、そのポイントを入れた時刻(Date.now() のミリ秒)。log と同じ長さ。
+   * ビーチショートが録画から「試合が決まった瞬間」などを切り出すのに使う。
+   * 時刻を残す前に始めた記録にはない
+   */
+  times?: number[];
+}
+
+// AI の前半要約・後半予想(第1セットが終わったあとに管理画面で作る)。作り方は lib/ai/match-insight.ts
+export interface AiInsight {
+  /** 前半(第1セット)の要約。3行 */
+  summary: string[];
+  /** 後半で有利だと AI が見たチーム */
+  favored: "home" | "away";
+  /** 有利だと見た理由(ビーチテニスのルールや見どころを入れる) */
+  reason: string;
+  /** 使った記録のポイント数(記録が変わったら作り直す) */
+  basedOnPoints: number;
+  /** 作った日時(ISO8601) */
+  createdAt: string;
+  /** 試合ページに出しているか(管理画面で確かめてから出す) */
+  published: boolean;
 }
 
 // 試合(配信)のメインエンティティ
@@ -58,6 +80,7 @@ export interface Match {
   away: Competitor;
   score?: Score;
   points?: PointRecord; // 1ポイントずつの記録(あれば score はここから計算して入れる)
+  ai?: AiInsight; // AI の前半要約・後半予想
   winner?: "home" | "away"; // 勝ったほう(管理画面で入れる。勝敗予想の答え合わせに使う)
   venue: Venue;
   viewerCount?: number;
@@ -69,6 +92,7 @@ export interface Match {
   archiveUrl?: string; // アーカイブ動画URL
   archiveDurationLabel?: string; // 例: "47分"
   archiveViews?: number;
+  archiveStartedAt?: string; // 録画が始まった時刻(ISO8601)。ポイントの times と合わせて、録画の何秒目かを出す
 }
 
 // 大会(同一 tournamentName の試合をまとめた単位)
