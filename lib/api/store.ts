@@ -15,6 +15,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
   DynamoDBDocumentClient,
+  GetCommand,
   PutCommand,
   ScanCommand,
   UpdateCommand,
@@ -90,6 +91,20 @@ function stripCollection(item: MatchItem): Match {
   const match: Partial<MatchItem> = { ...item };
   delete match.collection;
   return match as Match;
+}
+
+/**
+ * 1試合だけを読む(試合ページの「変わったか」を見るのに使う。表を丸ごと読まないので安い)。
+ * 視聴者数は入れない。コートの行や、ない id なら undefined
+ */
+export async function getMatchRow(id: string): Promise<Match | undefined> {
+  if (DB_DRIVER !== "dynamodb") {
+    return [...MOCK_MATCHES, ...MOCK_ARCHIVES].find((m) => m.id === id);
+  }
+  const res = await getClient().send(new GetCommand({ TableName: requireTableName(), Key: { id } }));
+  const item = res.Item as MatchItem | CourtItem | undefined;
+  if (!item || item.collection === "court") return undefined;
+  return stripCollection(item);
 }
 
 /**

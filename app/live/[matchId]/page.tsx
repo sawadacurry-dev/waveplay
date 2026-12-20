@@ -7,6 +7,8 @@ import { ViewerCount } from "@/components/player/ViewerCount";
 import { ScoreBoard } from "@/components/match/ScoreBoard";
 import { AiInsightPanel } from "@/components/match/AiInsightPanel";
 import { ViewBeacon } from "@/components/match/ViewBeacon";
+import { LiveRefresher } from "@/components/match/LiveRefresher";
+import { matchVersion } from "@/lib/live/match-version";
 import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
 import { CheerPanel } from "@/components/cheer/CheerPanel";
@@ -167,6 +169,10 @@ export default async function LivePage({ params, searchParams }: LivePageProps) 
               </div>
 
               <ViewBeacon matchId={match.id} group={group} />
+              {/* ライブ中・配信予定のあいだは、開いたままでも新しくなる */}
+              {(match.status === "live" || match.status === "upcoming") && (
+                <LiveRefresher matchId={match.id} version={matchVersion(match)} />
+              )}
               <p className="mt-4 max-w-3xl text-[11px] text-slate-500">
                 探究の検証のため、このページを見ていた時間を、名前のない番号で記録しています。
               </p>
