@@ -243,6 +243,9 @@ export function MatchEditForm({
         <a href={`/admin/stats/${match.id}`} className="text-sky-400 hover:text-sky-300">
           検証の数字(見ていた時間・予想の割合)を見る →
         </a>
+        <a href={`/admin/print/${match.id}`} className="ml-4 text-sky-400 hover:text-sky-300">
+          紙の予想カードを印刷する →
+        </a>
       </p>
 
       <details className="mt-3 border-t border-white/5 pt-3">

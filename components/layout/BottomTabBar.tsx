@@ -43,7 +43,7 @@ export function BottomTabBar() {
   return (
     <nav
       aria-label="メインナビゲーション"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-slate-950/95 backdrop-blur md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-slate-950/95 backdrop-blur md:hidden print:hidden"
       // iPhoneのホームインジケータぶんの余白を確保する
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
