@@ -419,6 +419,16 @@ npx cdk deploy --profile beach-shorts --outputs-file cdk-outputs.json
 - 権限は WebServerRole の `bedrock:InvokeModel`(Sonnet 4.6 で文を作るだけ)。PC では `.env.local` の `AWS_PROFILE` で呼ぶ
 - モデルが Sonnet 4.6 なのは、Innovation Sandbox で Sonnet 5.5 / 5 と bedrock-mantle が止められているため(2026-12-20 に確認)。使えるようになったら、環境変数 `BEDROCK_MODEL_ID` と `infra/` の許可を変える
 
+## 16. 後半予想(観客 vs AI)
+
+AI の後半予想を「試合ページに出す」と、試合ページに「後半予想:観客 vs AI」が出る。
+
+- ログインした人が、AI に乗る(AI が有利と見たチーム)か、逆らう(もう一方)かを1回だけ選ぶ(選び直せない)
+- 選べるのは、試合がライブ中で、第2セットの3ゲーム目が終わるまで(`lib/predict/second-half.ts` の `SECOND_HALF_CLOSE_AFTER_GAMES`)
+- 管理画面で「勝ったチーム」を入れると答え合わせになり、「AI に勝った人(AI がはずれて、自分は当たった人)」の数と、自分の結果が出る
+- 観客がひとりでも後半予想をしたら、AI の要約・予想は「作り直す」「消す」ができなくなる(答え合わせがずれないため。「隠す」はできる)
+- 保存は勝敗予想と同じ Engagement の表(`pred2` の行)。新しい AWS の費用はない。お金や景品はなし
+
 ## これから(まだやっていない)
 
-- 観客の「AI に乗る/逆らう」と、試合後の「AI に勝った人」
+- 検証用の計測(途中で見るのをやめた人、後半も予想した人の割合など)

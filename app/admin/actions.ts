@@ -28,6 +28,7 @@ import {
   type Side,
 } from "@/lib/scoring/beach-tennis";
 import { buildFirstSetFacts } from "@/lib/ai/first-set-facts";
+import { getPredictionSummary } from "@/lib/api/engagement";
 import { generateInsight, InsightError } from "@/lib/ai/match-insight";
 import { SPORT_LABELS, type BroadcastStatus, type Match, type SportCategory } from "@/types/match";
 
@@ -464,6 +465,15 @@ function pointFailed(err: unknown): AdminActionState {
 
 // ---- AI の前半要約・後半予想 ----
 
+const LOCKED =
+  "もう観客が後半の予想(AI に乗る・逆らう)をしているので、作り直す・消すはできません(隠すことはできます)。";
+
+/** 観客がもう後半予想をしているか。していたら、AI の予想を変えると答え合わせがずれるので変えさせない */
+async function hasSecondHalfPicks(matchId: string): Promise<boolean> {
+  const { totals } = await getPredictionSummary(matchId, undefined, "second-half");
+  return totals.home + totals.away > 0;
+}
+
 /**
  * 第1セットの記録から、AI の要約・予想を作る(作り直すときも同じ)。
  * 作ったものは、まだ試合ページに出さない(published: false)。管理画面で読んでから出す。
@@ -488,6 +498,7 @@ export async function generateInsightAction(
   if (format.sets !== 3) {
     return { ok: false, message: "1セットマッチには後半がないので、AI の予想は作れません。" };
   }
+  if (await hasSecondHalfPicks(id)) return { ok: false, message: LOCKED };
   const names = { home: match.home.name, away: match.away.name };
   const facts = buildFirstSetFacts(log, format, firstServer, names);
   if (!facts) return { ok: false, message: "第1セットが終わってから押してください。" };
@@ -531,6 +542,8 @@ export async function insightVisibilityAction(
   const { schedule } = await loadMatches();
   const match = schedule.find((m) => m.id === id);
   if (!match?.ai) return { ok: false, message: "AI の要約・予想がありません。" };
+
+  if (op === "delete" && (await hasSecondHalfPicks(id))) return { ok: false, message: LOCKED };
 
   try {
     if (op === "delete") await updateScheduleMatch(id, {}, ["ai"]);

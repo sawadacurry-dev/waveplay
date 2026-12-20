@@ -47,10 +47,12 @@ const memory = globalThis as unknown as {
   __wpCheers?: Map<string, CheerTotals>;
   __wpCheerViewers?: Map<string, number>;
   __wpPredictions?: Map<string, Map<string, CheerSide>>; // 試合 → (利用者 → 選んだほう)
+  __wpSecondHalf?: Map<string, Map<string, CheerSide>>; // 後半予想。形は同じ
 };
 memory.__wpCheers ??= new Map();
 memory.__wpCheerViewers ??= new Map();
 memory.__wpPredictions ??= new Map();
+memory.__wpSecondHalf ??= new Map();
 
 const pk = (matchId: string) => `match#${matchId}`;
 
@@ -173,8 +175,20 @@ export async function addCheer(
 //   pk = "match#<試合id>"、sk = "pred#<利用者>"  … その人の予想(同じ人が2回目を書こうとすると断る)
 //   pk = "match#<試合id>"、sk = "pred"           … その試合の予想の合計(home / away)
 //   pk = "user#<利用者>"、 sk = "pred#<試合id>"  … その人の予想の一覧(アカウント画面の的中数に使う)
+// 後半予想(AI に乗る・逆らう)も同じ形で、"pred" のところが "pred2" になる
 
 export type PredictionTotals = CheerTotals;
+
+/**
+ * 予想の種類。
+ *   match       … 試合前の勝敗予想(sk は "pred" / "pred#…")
+ *   second-half … 第1セットのあとの後半予想(AI に乗る・逆らう。sk は "pred2" / "pred2#…")
+ * 後半予想も、1試合に1回だけ・選び直せない・お金や景品なし
+ */
+export type PredictionKind = "match" | "second-half";
+const PRED_SK = { match: "pred", "second-half": "pred2" } as const;
+const memoryPicks = (kind: PredictionKind) =>
+  kind === "match" ? memory.__wpPredictions! : memory.__wpSecondHalf!;
 
 export interface PredictionSummary {
   totals: PredictionTotals;
@@ -186,18 +200,20 @@ export interface PredictionSummary {
 export async function getPredictionSummary(
   matchId: string,
   userId: string | undefined,
+  kind: PredictionKind = "match",
 ): Promise<PredictionSummary> {
+  const sk = PRED_SK[kind];
   if (!useDynamo) {
-    const picks = memory.__wpPredictions!.get(matchId) ?? new Map<string, CheerSide>();
+    const picks = memoryPicks(kind).get(matchId) ?? new Map<string, CheerSide>();
     const totals = { home: 0, away: 0 };
     for (const side of picks.values()) totals[side] += 1;
     return { totals, mine: userId ? picks.get(userId) : undefined };
   }
   const [totalsRes, mineRes] = await Promise.all([
-    getClient().send(new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk: "pred" } })),
+    getClient().send(new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk } })),
     userId
       ? getClient().send(
-          new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk: `pred#u:${userId}` } }),
+          new GetCommand({ TableName: TABLE, Key: { pk: pk(matchId), sk: `${sk}#u:${userId}` } }),
         )
       : Promise.resolve(undefined),
   ]);
@@ -213,12 +229,14 @@ export async function addPrediction(
   matchId: string,
   userId: string,
   side: CheerSide,
+  kind: PredictionKind = "match",
 ): Promise<"ok" | "already"> {
+  const sk = PRED_SK[kind];
   if (!useDynamo) {
-    const picks = memory.__wpPredictions!.get(matchId) ?? new Map<string, CheerSide>();
+    const picks = memoryPicks(kind).get(matchId) ?? new Map<string, CheerSide>();
     if (picks.has(userId)) return "already";
     picks.set(userId, side);
-    memory.__wpPredictions!.set(matchId, picks);
+    memoryPicks(kind).set(matchId, picks);
     return "ok";
   }
   const createdAt = new Date().toISOString();
@@ -229,20 +247,20 @@ export async function addPrediction(
           {
             Put: {
               TableName: TABLE,
-              Item: { pk: pk(matchId), sk: `pred#u:${userId}`, pick: side, createdAt },
+              Item: { pk: pk(matchId), sk: `${sk}#u:${userId}`, pick: side, createdAt },
               ConditionExpression: "attribute_not_exists(pk)",
             },
           },
           {
             Put: {
               TableName: TABLE,
-              Item: { pk: `user#${userId}`, sk: `pred#${matchId}`, matchId, pick: side, createdAt },
+              Item: { pk: `user#${userId}`, sk: `${sk}#${matchId}`, matchId, pick: side, createdAt },
             },
           },
           {
             Update: {
               TableName: TABLE,
-              Key: { pk: pk(matchId), sk: "pred" },
+              Key: { pk: pk(matchId), sk },
               UpdateExpression: "ADD #side :one",
               ExpressionAttributeNames: { "#side": side },
               ExpressionAttributeValues: { ":one": 1 },
@@ -260,7 +278,7 @@ export async function addPrediction(
   }
 }
 
-/** その人の予想の一覧(試合id と選んだほう) */
+/** その人の試合前の勝敗予想の一覧(試合id と選んだほう)。"pred2#…"(後半予想)は入らない */
 export async function getUserPredictions(
   userId: string,
 ): Promise<{ matchId: string; pick: CheerSide }[]> {

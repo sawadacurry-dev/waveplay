@@ -10,6 +10,8 @@ import { LiveBadge, SportBadge } from "@/components/ui/Badge";
 import { LiveCommentPanel } from "@/components/live/LiveCommentPanel";
 import { CheerPanel } from "@/components/cheer/CheerPanel";
 import { PredictionPanel } from "@/components/predict/PredictionPanel";
+import { SecondHalfPanel } from "@/components/predict/SecondHalfPanel";
+import { secondHalfStatus } from "@/lib/predict/second-half";
 import { ContentRail, RailItem } from "@/components/rail/ContentRail";
 import { MatchTile } from "@/components/rail/MatchTile";
 import { SPORT_BADGE_STYLES } from "@/constants/sports";
@@ -36,7 +38,7 @@ export default async function LivePage({ params }: LivePageProps) {
   const [user, cookieStore] = await Promise.all([getCurrentUser(), cookies()]);
   const viewerId = viewerKey(user?.userId, validVisitorId(cookieStore.get(VIEWER_COOKIE)?.value));
 
-  const [match, stats, liveMatches, cheers, cheersLeft, prediction] = await Promise.all([
+  const [match, stats, liveMatches, cheers, cheersLeft, prediction, secondHalf] = await Promise.all([
     getMatchById(matchId),
     getHomeStats(),
     getLiveMatches(),
@@ -44,11 +46,15 @@ export default async function LivePage({ params }: LivePageProps) {
     getCheers(matchId).catch(() => ({ home: 0, away: 0 })),
     getRemainingCheers(matchId, viewerId).catch(() => undefined),
     getPredictionSummary(matchId, user?.userId).catch(() => undefined),
+    getPredictionSummary(matchId, user?.userId, "second-half").catch(() => undefined),
   ]);
 
   if (!match) {
     notFound();
   }
+
+  // 後半予想(観客 vs AI)は、AI の予想が試合ページに出ているときだけ
+  const secondHalfState = secondHalfStatus(match);
 
   // 視聴中の試合は他の試合レールから除く
   const otherLive = liveMatches.filter((m) => m.id !== match.id);
@@ -129,6 +135,19 @@ export default async function LivePage({ params }: LivePageProps) {
                     winner={match.winner}
                     totals={prediction.totals}
                     mine={prediction.mine}
+                    isLoggedIn={!!user}
+                  />
+                )}
+                {match.ai && secondHalfState !== "none" && secondHalf && (
+                  <SecondHalfPanel
+                    matchId={match.id}
+                    homeName={match.home.name}
+                    awayName={match.away.name}
+                    aiPick={match.ai.favored}
+                    status={secondHalfState}
+                    winner={match.winner}
+                    totals={secondHalf.totals}
+                    mine={secondHalf.mine}
                     isLoggedIn={!!user}
                   />
                 )}
