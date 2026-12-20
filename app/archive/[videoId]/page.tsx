@@ -4,6 +4,7 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { SportBadge } from "@/components/ui/Badge";
 import { ArchivePlayer } from "@/components/player/ArchivePlayer";
+import { MakeShortButton } from "@/components/match/MakeShortButton";
 import { SPORT_BADGE_STYLES } from "@/constants/sports";
 import { SPORT_LABELS } from "@/types/match";
 import { formatViewerCount } from "@/lib/utils";
@@ -67,6 +68,8 @@ export default async function ArchiveVideoPage({ params }: ArchivePageProps) {
                 </span>
               )}
             </div>
+
+            <MakeShortButton match={match} />
           </div>
         </div>
       </main>
